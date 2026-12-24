@@ -43,6 +43,73 @@ export default function App() {
     if (!sheets.length) return 'Bạn hãy tải file Excel trước.'
 
     const dateMatch = text.match(/(?:ngay\s*)?(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?/i)
+    const repairIntent = /repair|repair log/i.test(text)
+    const deptTerms = ['sizing', 'weaving', 'dyeing', 'finishing', 'cutting', 'sewing', 'shower towel', 'utility', 'set+qc']
+    const dept = deptTerms.find((term) => q.includes(term))
+
+    if (dateMatch && repairIntent && dept) {
+      const day = Number(dateMatch[1])
+      const month = Number(dateMatch[2])
+      const dateText = `${day}/${month}`
+      const normText = (value) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase()
+
+      for (const sheet of sheets) {
+        const grid = sheet.grid || []
+        for (let repairRow = 0; repairRow < grid.length; repairRow++) {
+          const repairText = normText(grid[repairRow].join(' | '))
+          if (!repairText.includes('repair')) continue
+
+          const dateNear = grid.slice(Math.max(0, repairRow - 30), repairRow + 31)
+            .some((row) => row.some((value) => normText(value).includes(dateText)))
+          const deptNear = grid.slice(Math.max(0, repairRow - 35), repairRow + 36)
+            .some((row) => normText(row.join(' | ')).includes(dept))
+          if (!dateNear || !deptNear) continue
+
+          let headerIndex = -1
+          let header = []
+          for (let r = repairRow; r <= Math.min(grid.length - 1, repairRow + 12); r++) {
+            const values = grid[r].filter((value) => String(value ?? '').trim())
+            if (values.length >= 3) {
+              headerIndex = r
+              header = grid[r].map((value) => String(value ?? '').trim())
+              break
+            }
+          }
+          if (headerIndex < 0) continue
+
+          const headers = ['Sheet', 'Dòng', ...header.filter(Boolean)]
+          const records = []
+          for (let r = headerIndex + 1; r < Math.min(grid.length, headerIndex + 120); r++) {
+            const row = grid[r]
+            if (row.every((value) => String(value ?? '').trim() === '')) {
+              if (records.length) break
+              continue
+            }
+            const textValue = normText(row.join(' | '))
+            if (textValue.includes('inspection') && !textValue.includes(dept)) break
+
+            if (textValue.includes(dept)) {
+              const record = { Sheet: sheet.name, Dòng: String(r + 1) }
+              header.forEach((name, column) => {
+                if (name) record[name] = String(row[column] ?? '')
+              })
+              records.push(record)
+            }
+          }
+
+          if (records.length) {
+            return {
+              table: true,
+              title: `REPAIR LOG ${dept.toUpperCase()} - ngày ${day}/${month}`,
+              headers,
+              records
+            }
+          }
+        }
+      }
+      return `Không tìm thấy REPAIR LOG của ${dept.toUpperCase()} vào ngày ${day}/${month} trên toàn bộ workbook.`
+    }
+
     if (dateMatch) {
       const day = Number(dateMatch[1])
       const month = Number(dateMatch[2])
@@ -99,8 +166,6 @@ export default function App() {
     }
 
     const dateMatch = text.match(/(?:ngay\s*)?(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?/i)
-    const deptTerms = ['sizing', 'weaving', 'dyeing', 'finishing', 'cutting', 'sewing', 'shower towel', 'utility', 'set+qc']
-    const dept = deptTerms.find((term) => q.includes(term.normalize('NFD').replace(/[\u0300-\u036f]/g, '')))
     const matches = []
 
     for (const sheet of sheets) {
@@ -148,7 +213,7 @@ export default function App() {
       { role: 'user', text },
       typeof result === 'string'
         ? { role: 'assistant', text: result }
-        : { role: 'assistant', table: true, title: result.title, records: result.records }
+        : { role: 'assistant', table: true, title: result.title, headers: result.headers, records: result.records }
     ])
     setQuestion('')
   }
@@ -182,10 +247,10 @@ export default function App() {
                     <p><strong>{m.title}</strong></p>
                     <div className="result-table-wrap">
                       <table className="result-table">
-                        <thead><tr>{['Sheet','Department','TOTAL','COMPLETED','NOT COMPLETED','ABNORM'].map((header) => <th key={header}>{header}</th>)}</tr></thead>
+                        <thead><tr>{(m.headers || ['Sheet','Department','TOTAL','COMPLETED','NOT COMPLETED','ABNORM']).map((header) => <th key={header}>{header}</th>)}</tr></thead>
                         <tbody>{m.records.map((record, j) => (
                           <tr key={j}>
-                            {['Sheet','Department','TOTAL','COMPLETED','NOT COMPLETED','ABNORM'].map((header) => <td key={header}>{record[header] ?? ''}</td>)}
+                            {(m.headers || ['Sheet','Department','TOTAL','COMPLETED','NOT COMPLETED','ABNORM']).map((header) => <td key={header}>{record[header] ?? ''}</td>)}
                           </tr>
                         ))}</tbody>
                       </table>
