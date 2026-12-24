@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { BarChart3, Bot, Download, FileSpreadsheet, Send, Trash2, Upload } from 'lucide-react'
-import { ensureLocalModel, LOCAL_MODEL_ID, createAnalysisPlan, explainAnalysis } from './localAI'
+import { BarChart3, Bot, FileSpreadsheet, Send, Trash2, Upload } from 'lucide-react'
+import { planLocalAnalysis, explainLocalResult } from './localAssistant'
 import { workbookMetadata } from '../shared/workbookEngine'
 
 function createExcelWorker() {
@@ -12,25 +12,6 @@ function tableFromResult(result) {
   return { headers: Object.keys(result.records[0]), rows: result.records.slice(0, 500) }
 }
 
-function limitWorkbook(workbook, plan) {
-  const requested = Array.isArray(plan?.sheets) ? plan.sheets : []
-  const normalized = requested.map((name) => String(name).toLowerCase())
-  const selected = requested.length
-    ? workbook.filter((sheet) => {
-        const name = sheet.name.toLowerCase()
-        return normalized.some((requestedName) =>
-          name.includes(requestedName) || requestedName.includes(name)
-        )
-      })
-    : workbook
-
-  return selected.slice(0, 20).map((sheet) => ({
-    ...sheet,
-    columns: sheet.columns.slice(0, 100),
-    rows: sheet.rows.slice(0, 5000)
-  }))
-}
-
 export default function App() {
   const [workbook, setWorkbook] = useState([])
   const [active, setActive] = useState(0)
@@ -40,8 +21,6 @@ export default function App() {
   ])
   const [question, setQuestion] = useState('')
   const [thinking, setThinking] = useState('')
-  const [modelStatus, setModelStatus] = useState({ state: 'ready_to_load', detail: 'MM-AI model chưa được tải' })
-  const [modelProgress, setModelProgress] = useState(0)
   const inputRef = useRef(null)
   const messagesRef = useRef(null)
   const workerRef = useRef(null)
@@ -100,21 +79,6 @@ export default function App() {
     }
   }
 
-  async function loadModel() {
-    setModelStatus({ state: 'loading', detail: 'Đang tải MM-AI model...' })
-    setModelProgress(0)
-    try {
-      await ensureLocalModel((progress) => {
-        setModelProgress(Math.round((progress.progress || 0) * 100))
-        setModelStatus({ state: 'loading', detail: progress.text || 'Đang tải model...' })
-      })
-      setModelProgress(100)
-      setModelStatus({ state: 'ready', detail: `${LOCAL_MODEL_ID} đã sẵn sàng` })
-    } catch (error) {
-      setModelStatus({ state: 'error', detail: error.message })
-    }
-  }
-
   async function send() {
     const text = question.trim()
     if (!text) return
@@ -128,45 +92,25 @@ export default function App() {
     setQuestion('')
 
     try {
-      setThinking('Đang tải hoặc khởi tạo MM-AI model...')
-      await ensureLocalModel((progress) => {
-        setModelProgress(Math.round((progress.progress || 0) * 100))
-        setModelStatus({ state: 'loading', detail: progress.text || 'Đang tải model...' })
-      })
-      setModelStatus({ state: 'ready', detail: `${LOCAL_MODEL_ID} đã sẵn sàng` })
-
-      setThinking('MM-AI đang hiểu câu hỏi và lập kế hoạch...')
-      const plan = await createAnalysisPlan(text, workbookMetadata(workbook), messages.slice(-8))
+      setThinking('MM-AI local đang phân tích câu hỏi và cấu trúc workbook...')
+      const plan = planLocalAnalysis(text, workbook)
       setThinking('Bộ xử lý Excel đang truy vấn và tính toán...')
-      const response = await callWorker('execute', {
-        plan,
-        workbook: limitWorkbook(workbook, plan)
-      })
+      const response = await callWorker('execute', { plan })
 
-      setThinking('MM-AI đang đối chiếu kết quả thực và viết câu trả lời...')
-      const explanation = await explainAnalysis(text, plan, response.result, messages.slice(-8))
+      setThinking('Đang kiểm tra kết quả và tạo phần giải thích...')
+      const explanation = explainLocalResult(text, plan, response.result)
       const table = tableFromResult(response.result)
       setMessages((current) => [...current, {
         role: 'assistant',
-        text: explanation.answer,
-        table: explanation.tableHeaders?.length
-          ? {
-              headers: explanation.tableHeaders,
-              rows: (explanation.tableRows || []).map((row) =>
-                Array.isArray(row)
-                  ? Object.fromEntries(explanation.tableHeaders.map((header, index) => [header, row[index]]))
-                  : row
-              )
-            }
-          : table,
-        sources: explanation.sources?.length ? explanation.sources : response.result.sources,
-        confidence: explanation.confidence,
+        text: explanation,
+        table,
+        sources: response.result.sources,
         plan
       }])
     } catch (error) {
       setMessages((current) => [...current, {
         role: 'assistant',
-        text: `MM-AI không thể phân tích: ${error.message}`
+        text: `Không thể phân tích: ${error.message}`
       }])
     } finally {
       setThinking('')
@@ -199,10 +143,7 @@ export default function App() {
             </button>
           ))}
         </div>
-        <button className={`model-status ${modelStatus.state}`} onClick={loadModel} disabled={modelStatus.state === 'loading'}>
-          <Download size={14} />
-          <span>{modelStatus.detail}{modelStatus.state === 'loading' ? ` • ${modelProgress}%` : ''}</span>
-        </button>
+        <div className="model-status ready"><Bot size={14} /><span>MM-AI Local • không tải model, không gọi API</span></div>
         <button className="clear" onClick={clearWorkbook}><Trash2 size={16} /> Xóa dữ liệu</button>
       </aside>
 

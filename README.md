@@ -1,25 +1,12 @@
-# MM-AI — Browser-only Excel AI
+# MM-AI — Excel assistant chạy hoàn toàn trên GitHub Pages
 
-MM-AI chạy hoàn toàn trên GitHub Pages:
+MM-AI là ứng dụng React chạy trong trình duyệt, không có backend, API Key hoặc model AI tải ngoài. Workbook được đọc và xử lý ở máy người dùng; Web Worker giữ các phép đọc/tính toán lớn khỏi luồng giao diện.
 
-`Câu hỏi → open-weight model trong trình duyệt → kế hoạch phân tích → Web Worker xử lý Excel → kiểm tra kết quả → MM-AI giải thích`
+## Cách phân tích
 
-## Thành phần
+Ứng dụng dùng bộ phân tích ngôn ngữ local để nhận diện ý định và đối chiếu tên cột/giá trị với cấu trúc workbook. Engine Excel thực hiện truy vấn, lọc, nhóm và phép tính xác định; kết quả đi kèm sheet/dòng nguồn.
 
-- React + Vite frontend.
-- WebLLM chạy mô hình `Llama-3.2-1B-Instruct-q4f16_1-MLC` bằng WebGPU.
-- `src/workers/excelWorker.js` đọc và xử lý Excel trong Web Worker.
-- `shared/workbookEngine.js` thực thi filter, aggregate, compare, trend và truy vết nguồn.
-- Không có backend, API Key hoặc provider AI bên ngoài.
-- Model open-weight được tải trực tiếp từ Hugging Face và cache bởi trình duyệt.
-
-## Yêu cầu trình duyệt
-
-- Chrome/Edge phiên bản hỗ trợ WebGPU.
-- RAM/VRAM đủ để tải mô hình khoảng 1 GB.
-- Truy cập HTTPS; GitHub Pages đã đáp ứng.
-
-Nếu WebGPU không khả dụng, ứng dụng báo lỗi rõ thay vì giả lập AI.
+Đây **không phải LLM sinh ngôn ngữ tự do**. Vì không dùng model/API, khả năng hiểu câu hỏi có giới hạn; câu hỏi không rõ cột hoặc phép tính sẽ được báo thay vì bịa câu trả lời. Mã nguồn không huấn luyện model và không tuyên bố có khả năng suy luận của LLM.
 
 ## Chạy local
 
@@ -28,21 +15,13 @@ npm install
 npm run dev
 ```
 
-Mở `http://localhost:5173/MM-AI/`.
+Mở URL Vite hiển thị trong terminal.
 
-## Build và deploy
+## Kiểm tra và deploy
 
 ```bash
 npm test
 npm run build
 ```
 
-GitHub Actions workflow `.github/workflows/pages.yml` build và deploy thư mục `dist` lên Pages.
-
-Không cần biến môi trường API Key.
-
-## Giới hạn
-
-- Mô hình 1B là bản inference trong trình duyệt, không phải mô hình riêng đã fine-tune hoàn chỉnh.
-- Phép tính Excel luôn do engine xác định thực thi, không để model tự tính số.
-- Fine-tuning MM-AI riêng cần huấn luyện ngoài trình duyệt bằng dữ liệu riêng, sau đó đóng gói model MLC mới.
+GitHub Actions workflow `.github/workflows/pages.yml` build Vite và deploy `dist` lên GitHub Pages. Không cần secrets hay biến môi trường.

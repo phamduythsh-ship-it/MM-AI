@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as XLSX from 'xlsx'
 import { profileWorkbook, executePlan } from '../shared/workbookEngine.js'
+import { planLocalAnalysis, explainLocalResult } from '../src/localAssistant.js'
 
 function workbookFromRows(sheetRows) {
   const workbook = XLSX.utils.book_new()
@@ -64,4 +65,71 @@ test('executePlan filters across sheets without fixed domains', () => {
   }, profile)
   assert.equal(result.records.length, 1)
   assert.equal(result.records[0].sheet, 'Alpha')
+})
+
+test('local parser plans a Vietnamese aggregate without a remote model', () => {
+  const workbook = profileWorkbook(workbookFromRows({
+    Sales: [
+      ['Region', 'Revenue'],
+      ['North', 100],
+      ['South', 200],
+      ['North', 50]
+    ]
+  }))
+  const plan = planLocalAnalysis('Tính tổng doanh thu theo từng Region', workbook)
+  assert.equal(plan.metrics[0].column, 'Revenue')
+  assert.equal(plan.metrics[0].operation, 'sum')
+  assert.equal(plan.groupBy, 'Region')
+
+  const result = executePlan(plan, workbook)
+  const answer = explainLocalResult('Tính tổng doanh thu theo từng Region', plan, result)
+  assert.match(answer, /North: 150/)
+  assert.match(answer, /South: 200/)
+})
+
+test('local parser filters by a date and a workbook category', () => {
+  const workbook = profileWorkbook(workbookFromRows({
+    Inspections: [
+      ['Date', 'Department', 'Checked'],
+      ['10/3/2025', 'Sizing', 12],
+      ['10/3/2025', 'Weaving', 25],
+      ['11/3/2025', 'Sizing', 7]
+    ]
+  }))
+  const plan = planLocalAnalysis('lấy dữ liệu ngày 10/3 của Sizing', workbook)
+  const result = executePlan(plan, workbook)
+  assert.equal(result.rowCount, 1)
+  assert.equal(result.records[0].Department, 'Sizing')
+})
+
+test('local parser reports no matches for a value absent from the workbook', () => {
+  const workbook = profileWorkbook(workbookFromRows({
+    Inventory: [
+      ['SKU', 'Warehouse', 'Quantity'],
+      ['A100', 'North', 8],
+      ['B200', 'South', 4]
+    ]
+  }))
+  const plan = planLocalAnalysis('Tìm mã ZZZ999 trong Inventory', workbook)
+  const result = executePlan(plan, workbook)
+  assert.equal(result.rowCount, 0)
+  assert.match(explainLocalResult('Tìm mã ZZZ999 trong Inventory', plan, result), /Không tìm thấy/)
+})
+
+test('local parser groups a new English comparison request by month', () => {
+  const workbook = profileWorkbook(workbookFromRows({
+    RevenueData: [
+      ['Date', 'Revenue'],
+      ['2025-01-15', 120],
+      ['2025-01-28', 80],
+      ['2025-02-10', 260]
+    ]
+  }))
+  const plan = planLocalAnalysis('Compare revenue by month', workbook)
+  assert.equal(plan.groupBy, 'Date')
+  assert.equal(plan.groupByGranularity, 'month')
+  assert.equal(plan.metrics[0].column, 'Revenue')
+  const result = executePlan(plan, workbook)
+  assert.equal(result.records.length, 2)
+  assert.equal(result.records.find((record) => record.Date === '2025-01').sum_Revenue, 200)
 })

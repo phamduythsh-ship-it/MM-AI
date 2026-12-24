@@ -158,6 +158,13 @@ function matchesCondition(value, condition) {
   const target = condition.value
   if (operator === 'is_empty') return String(value ?? '').trim() === ''
   if (operator === 'is_not_empty') return String(value ?? '').trim() !== ''
+  if (operator === 'date_day_month') {
+    const date = toExcelDate(value)
+    if (!date) return false
+    return date.getDate() === Number(condition.value?.day) &&
+      date.getMonth() + 1 === Number(condition.value?.month) &&
+      (!condition.value?.year || date.getFullYear() === Number(condition.value.year))
+  }
   if (operator === 'contains') return normalizeText(value).includes(normalizeText(target))
   if (operator === 'starts_with') return normalizeText(value).startsWith(normalizeText(target))
   if (operator === 'equals') return normalizeText(value) === normalizeText(target)
@@ -190,6 +197,7 @@ function matchesCondition(value, condition) {
 
 function selectRows(sheet, conditions = []) {
   return sheet.rows.filter((row) => conditions.every((condition) => {
+    if (condition.sheet && normalizeText(condition.sheet) !== normalizeText(sheet.name)) return true
     const column = sheet.columns.find((item) =>
       normalizeText(item.name) === normalizeText(condition.column) ||
       normalizeText(item.name).includes(normalizeText(condition.column)) ||
@@ -230,9 +238,17 @@ export function executePlan(plan, workbook) {
     }
   }
 
+  const searchTerms = (plan.searchTerms || []).map(normalizeText).filter(Boolean)
+  const matchedRecords = searchTerms.length
+    ? allRecords.filter((record) => {
+        const rowText = normalizeText(Object.values(record.values).join(' '))
+        return searchTerms.every((term) => rowText.includes(term))
+      })
+    : allRecords
+
   if (operation === 'search' || operation === 'rows' || operation === 'find') {
     const columns = plan.columns?.length ? plan.columns : null
-    const records = allRecords.slice(0, Math.min(plan.limit || 100, 500)).map((record) => {
+    const records = matchedRecords.slice(0, Math.min(plan.limit || 100, 500)).map((record) => {
       if (!columns) return { sheet: record.sheet, row: record.row, ...record.values }
       const selected = { sheet: record.sheet, row: record.row }
       for (const requested of columns) {
@@ -242,7 +258,7 @@ export function executePlan(plan, workbook) {
       }
       return selected
     })
-    return { operation, records, rowCount: allRecords.length, sources: sourceSummary(allRecords) }
+    return { operation, records, rowCount: matchedRecords.length, sources: sourceSummary(matchedRecords) }
   }
 
   if (operation === 'aggregate' || operation === 'statistics' || operation === 'compare' || operation === 'trend') {
@@ -254,7 +270,16 @@ export function executePlan(plan, workbook) {
         if (!groupColumn) continue
         const groups = new Map()
         for (const row of rows) {
-          const key = String(row.values[groupColumn.name] ?? '(blank)').trim() || '(blank)'
+          const rawGroup = row.values[groupColumn.name]
+          const groupDate = groupColumn.type === 'date' ? toExcelDate(rawGroup) : null
+          let key = String(rawGroup ?? '(blank)').trim() || '(blank)'
+          if (groupDate && plan.groupByGranularity === 'month') {
+            key = `${groupDate.getFullYear()}-${String(groupDate.getMonth() + 1).padStart(2, '0')}`
+          } else if (groupDate && plan.groupByGranularity === 'year') {
+            key = String(groupDate.getFullYear())
+          } else if (groupDate && plan.groupByGranularity === 'day') {
+            key = groupDate.toISOString().slice(0, 10)
+          }
           if (!groups.has(key)) groups.set(key, [])
           groups.get(key).push(row)
         }
@@ -283,8 +308,8 @@ export function executePlan(plan, workbook) {
     return {
       operation,
       records: output,
-      rowCount: allRecords.length,
-      sources: sourceSummary(allRecords),
+      rowCount: matchedRecords.length,
+      sources: sourceSummary(matchedRecords),
       verified: verifyResult(output)
     }
   }
