@@ -165,6 +165,33 @@ test('finds a titled subtable in a date-named sheet and filters its department',
   assert.equal(result.records[0].TOTAL, 4)
 })
 
+test('returns the whole inspection table for a date and section request', () => {
+  const date = new Date(2026, 9, 4)
+  const workbook = profileWorkbook(workbookFromRows({
+    '4 Oct': [
+      [date, 'REPAIR LOG'],
+      ['DEPARTMENT', 'TOTAL', 'COMPLETED', 'ONGOING', 'NOT COMPLETED'],
+      ['SIZING', 8, 5, 1, 2],
+      ['WEAVING', 6, 4, 0, 2],
+      ['', '', '', '', ''],
+      ['', '', '', '', ''],
+      [date, 'INSPECTION'],
+      ['DEPARTMENT', 'TOTAL', 'COMPLETED', 'ONGOING', 'NOT COMPLETED'],
+      ['SIZING', 10, 8, 1, 1],
+      ['WEAVING', 12, 9, 2, 1]
+    ]
+  }))
+  const plan = planLocalAnalysis('inspection ngày 4/10', workbook)
+  assert.ok(plan.tableSections.length > 0)
+  assert.ok(plan.tableSections.every((section) => section.title.includes('INSPECTION')))
+  assert.deepEqual(plan.searchTerms, [])
+  const result = executePlan(plan, workbook)
+  assert.equal(result.records.length, 2)
+  assert.equal(result.records[0].DEPARTMENT, 'SIZING')
+  assert.equal(result.records[1].DEPARTMENT, 'WEAVING')
+  assert.equal(result.records.some((record) => record.TOTAL === 'INSPECTION'), false)
+})
+
 test('3/10 selects only 3 Oct, never 13 Oct or 23 Oct', () => {
   const workbook = profileWorkbook(workbookFromRows({
     '3 Oct': [

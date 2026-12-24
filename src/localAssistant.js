@@ -88,9 +88,10 @@ function parseDateMention(question) {
     if (alias) {
       const monthMatch = normalized.match(/(?:thang|month)\s*(\d{1,2})/)
       const dayBeforeMonth = normalized.match(new RegExp(`(\\d{1,2})\\s*${alias}`))
+      const monthBeforeDay = normalized.match(new RegExp(`${alias}\\s*(\\d{1,2})`))
       const year = normalized.match(/\b(20\d{2})\b/)
       return {
-        day: dayBeforeMonth ? Number(dayBeforeMonth[1]) : null,
+        day: dayBeforeMonth ? Number(dayBeforeMonth[1]) : monthBeforeDay ? Number(monthBeforeDay[1]) : null,
         month: monthMatch ? Number(monthMatch[1]) : index + 1,
         year: year ? Number(year[1]) : null
       }
@@ -187,11 +188,12 @@ function removeMatchedTerms(question, matchedValues) {
   return remainder.replace(/\b(tong|sum|average|trung binh|bao nhieu|total|theo|ngay|thang|nam|so sanh|xu huong)\b/g, ' ').trim()
 }
 
-function findSearchTerms(question, workbook, conditions) {
+function findSearchTerms(question, workbook, conditions, tableSections) {
   let remainder = normalizeText(question)
   const removable = [
     ...workbook.map((sheet) => sheet.name),
     ...workbook.flatMap((sheet) => sheet.columns.map((column) => column.name)),
+    ...tableSections.flatMap((section) => tokens(section.title)),
     ...conditions.map((condition) => condition.value).filter((value) => typeof value === 'string'),
     ...synonymGroups.flat(),
     ...Object.values(operationPhrases).flat()
@@ -207,6 +209,21 @@ function findSearchTerms(question, workbook, conditions) {
     'monthly', 'month', 'daily', 'yearly', 'between', 'during', 'last', 'this', 'tinh'
   ])
   return tokens(remainder).filter((token) => token.length > 2 && !stopWords.has(token)).slice(0, 8)
+}
+
+function tableTitleMatchesQuestion(question, title) {
+  const ignoredTerms = new Set([
+    'lay', 'tim', 'cho', 'toi', 'giup', 'hay', 'du', 'lieu', 'cua', 'trong', 'voi', 'tu',
+    'ngay', 'thang', 'nam', 'date', 'day', 'month', 'year', 'data', 'table', 'sheet',
+    'jan', 'january', 'feb', 'february', 'mar', 'march', 'apr', 'april', 'may', 'jun',
+    'june', 'jul', 'july', 'aug', 'august', 'sep', 'sept', 'september', 'oct', 'october',
+    'nov', 'november', 'dec', 'december'
+  ])
+  const queryTerms = tokens(question).filter((term) => !ignoredTerms.has(term) && !/^\d+$/.test(term))
+  const titleTerms = tokens(title)
+  return queryTerms.some((queryTerm) =>
+    titleTerms.some((titleTerm) => queryTerm === titleTerm || termSimilarity(queryTerm, titleTerm) >= 0.9)
+  )
 }
 
 export function planLocalAnalysis(question, workbook) {
@@ -267,6 +284,7 @@ export function planLocalAnalysis(question, workbook) {
         }
         const normalizedQuestion = normalizeText(question)
         const normalizedTitle = normalizeText(table.title)
+        if (tableTitleMatchesQuestion(question, table.title)) return true
         if (normalizedQuestion.includes('repair') || normalizedQuestion.includes('repair log')) {
           return normalizedTitle.includes('repair')
         }
@@ -302,7 +320,7 @@ export function planLocalAnalysis(question, workbook) {
     : undefined
 
   const conditions = filters
-  const searchTerms = findSearchTerms(question, relevantSheets, conditions)
+  const searchTerms = findSearchTerms(question, relevantSheets, conditions, tableSections)
   const groupBy = groupTarget?.column.name || (
     mentionsGrouping
       ? findBestColumn(question, relevantSheets, 'text')?.column.name || null
