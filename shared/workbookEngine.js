@@ -67,6 +67,15 @@ function extractTableRegions(grid) {
       }
       blankRun = 0
       const populated = values.filter((value) => String(value ?? '').trim() !== '')
+      const hasDateHeading = populated.some((value) =>
+        value instanceof Date ||
+        (typeof value === 'number' && value >= 20000 && value <= 80000)
+      )
+      const headingLabels = populated.filter((value) =>
+        !(value instanceof Date) && !(typeof value === 'number' && value >= 20000 && value <= 80000)
+      )
+      if (dataRows.length > 0 && populated.length <= 2 && hasDateHeading &&
+          headingLabels.length === 1 && typeof headingLabels[0] === 'string') break
       if (populated.length < 2) break
 
       const rowIsAllText = populated.every((value) => typeof value === 'string' && !Number.isFinite(Number(value)))
@@ -337,6 +346,7 @@ export function executePlan(plan, workbook) {
     const requestedTables = (plan.tableSections || []).filter((table) =>
       normalizeText(table.sheet) === normalizeText(sheet.name)
     )
+    if (plan.sectionRequested && !requestedTables.length) continue
     const sources = requestedTables.length
       ? requestedTables.flatMap((requested) => (sheet.tables || [])
           .filter((table) => table.headerRow === requested.headerRow))

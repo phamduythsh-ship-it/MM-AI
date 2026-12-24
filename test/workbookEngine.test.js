@@ -192,6 +192,34 @@ test('returns the whole inspection table for a date and section request', () => 
   assert.equal(result.records.some((record) => record.TOTAL === 'INSPECTION'), false)
 })
 
+test('prefers the exact daily sheet over a weekly sheet containing the same date', () => {
+  const date = new Date(2026, 9, 4)
+  const workbook = profileWorkbook(workbookFromRows({
+    '4 Oct': [
+      [date, 'REPAIR LOG'],
+      ['DEPARTMENT', 'TOTAL'],
+      ['SIZING', 8],
+      [date, 'INSPECTION'],
+      ['DEPARTMENT', 'TOTAL', 'COMPLETED'],
+      ['SIZING', 10, 8],
+      ['WEAVING', 12, 9]
+    ],
+    '28 Sep - 4 Oct': [
+      ['Date', 'Inspection Total'],
+      [date, 754],
+      [date, 634],
+      [date, 718]
+    ]
+  }))
+  const plan = planLocalAnalysis('inspection ngày 4/10', workbook)
+  assert.deepEqual(plan.sheets, ['4 Oct'])
+  assert.ok(plan.tableSections.every((section) => section.title.includes('INSPECTION')))
+  const result = executePlan(plan, workbook)
+  assert.equal(result.records.length, 2)
+  assert.equal(result.records.every((record) => record.sheet === '4 Oct'), true)
+  assert.deepEqual(result.records.map((record) => record.DEPARTMENT), ['SIZING', 'WEAVING'])
+})
+
 test('3/10 selects only 3 Oct, never 13 Oct or 23 Oct', () => {
   const workbook = profileWorkbook(workbookFromRows({
     '3 Oct': [

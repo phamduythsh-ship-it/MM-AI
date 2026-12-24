@@ -247,7 +247,7 @@ export function planLocalAnalysis(question, workbook) {
   const sheets = explicitlyMentionedSheets.length
     ? explicitlyMentionedSheets
     : dateMention
-      ? [...new Set([...dateSheets, ...dateDataSheets])]
+      ? dateSheets.length ? dateSheets : dateDataSheets
       : []
   const relevantSheets = sheets.length
     ? workbook.filter((sheet) => sheets.includes(sheet.name))
@@ -291,6 +291,9 @@ export function planLocalAnalysis(question, workbook) {
         return semanticMatchScore(question, table.title) >= 0.55
       })
       .map((table) => ({ sheet: sheet.name, headerRow: table.headerRow, title: table.title }))
+  )
+  const sectionRequested = workbook.some((sheet) =>
+    (sheet.tables || []).some((table) => tableTitleMatchesQuestion(question, table.title))
   )
   const numericTarget = operation === 'sum' || operation === 'avg' || operation === 'min' || operation === 'max'
     ? findBestColumn(question, relevantSheets, 'number')
@@ -338,6 +341,7 @@ export function planLocalAnalysis(question, workbook) {
     intent: operation,
     sheets,
     tableSections,
+    sectionRequested,
     dateMention,
     dateMatched: !dateMention || (relevantSheets.length > 0 && (
       exactDateSources.length > 0 ||
