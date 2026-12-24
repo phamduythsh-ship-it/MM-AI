@@ -165,7 +165,6 @@ export default function App() {
       return `Các cột trong toàn bộ workbook: **${names.join(', ') || 'không có'}**.`
     }
 
-    const dateMatch = text.match(/(?:ngay\s*)?(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?/i)
     const matches = []
 
     for (const sheet of sheets) {
