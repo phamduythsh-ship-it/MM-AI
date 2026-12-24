@@ -1,88 +1,48 @@
-# MM-AI
+# MM-AI — Browser-only Excel AI
 
-MM-AI là ứng dụng React + Vite phân tích workbook Excel bằng quy trình:
+MM-AI chạy hoàn toàn trên GitHub Pages:
 
-`Câu hỏi → LLM lập kế hoạch → xử lý dữ liệu xác định → xác minh kết quả → LLM giải thích`
+`Câu hỏi → open-weight model trong trình duyệt → kế hoạch phân tích → Web Worker xử lý Excel → kiểm tra kết quả → MM-AI giải thích`
 
-## Kiến trúc
+## Thành phần
 
-- `src/`: React frontend, đọc Excel trong trình duyệt bằng SheetJS.
-- `shared/workbookEngine.js`: phát hiện sheet, header, kiểu dữ liệu và thực thi truy vấn thống kê.
-- `server/`: backend Express bảo vệ API Key và adapter Gemini/OpenAI/Claude.
-- GitHub Pages chỉ phục vụ frontend. Backend phải triển khai ở máy chủ riêng.
+- React + Vite frontend.
+- WebLLM chạy mô hình `Llama-3.2-1B-Instruct-q4f16_1-MLC` bằng WebGPU.
+- `src/workers/excelWorker.js` đọc và xử lý Excel trong Web Worker.
+- `shared/workbookEngine.js` thực thi filter, aggregate, compare, trend và truy vết nguồn.
+- Không có backend, API Key hoặc provider AI bên ngoài.
+- Model open-weight được tải trực tiếp từ Hugging Face và cache bởi trình duyệt.
 
-Không nhúng API Key vào frontend. Không có danh sách câu hỏi cứng hoặc bộ não regex trong React.
+## Yêu cầu trình duyệt
+
+- Chrome/Edge phiên bản hỗ trợ WebGPU.
+- RAM/VRAM đủ để tải mô hình khoảng 1 GB.
+- Truy cập HTTPS; GitHub Pages đã đáp ứng.
+
+Nếu WebGPU không khả dụng, ứng dụng báo lỗi rõ thay vì giả lập AI.
 
 ## Chạy local
 
-1. Cài dependency:
-
 ```bash
 npm install
+npm run dev
 ```
 
-2. Tạo `.env` từ `.env.example`:
+Mở `http://localhost:5173/MM-AI/`.
 
-```bash
-cp .env.example .env
-```
-
-3. Điền `GEMINI_API_KEY` hoặc API Key nhà cung cấp khác.
-
-4. Chạy cả web và API:
-
-```bash
-npm run dev:all
-```
-
-Frontend: `http://localhost:5173/MM-AI/`
-
-API: `http://localhost:8787/api/health`
-
-## Cấu hình LLM
-
-```env
-LLM_PROVIDER=gemini
-LLM_MODEL=gemini-2.0-flash
-GEMINI_API_KEY=...
-```
-
-Nhà cung cấp hỗ trợ:
-
-- `gemini`: `GEMINI_API_KEY`
-- `openai`: `OPENAI_API_KEY`
-- `claude`: `CLAUDE_API_KEY`
-
-Gemini 2.0 Flash thường có free tier theo hạn mức Google áp dụng. Mỗi provider và model có quota, giá API và chính sách riêng; kiểm tra bảng giá tại thời điểm triển khai.
-
-## Build và deploy frontend
-
-```bash
-npm run build
-```
-
-Trong GitHub Actions, đặt repository variable `VITE_API_URL` bằng URL backend công khai, ví dụ `https://mm-ai-api.example.com`.
-
-GitHub Pages cần deploy bằng Actions từ workflow `.github/workflows/pages.yml`.
-
-Nếu `VITE_API_URL` trống, ứng dụng sẽ báo backend chưa cấu hình thay vì giả lập kết quả.
-
-## Deploy backend
-
-Render, Railway hoặc máy chủ Node.js đều có thể chạy:
-
-```bash
-npm install
-npm run server
-```
-
-Đặt biến môi trường `LLM_PROVIDER`, `LLM_MODEL`, API Key, `CORS_ORIGIN`, `PORT` và `REQUESTS_PER_MINUTE`.
-
-Backend không đọc toàn bộ workbook khi phân tích: frontend gửi metadata để lập kế hoạch, sau đó chỉ gửi các sheet/lần truy vấn được chọn và tối đa 5.000 dòng mỗi sheet tới endpoint execute.
-
-## Kiểm thử
+## Build và deploy
 
 ```bash
 npm test
 npm run build
 ```
+
+GitHub Actions workflow `.github/workflows/pages.yml` build và deploy thư mục `dist` lên Pages.
+
+Không cần biến môi trường API Key.
+
+## Giới hạn
+
+- Mô hình 1B là bản inference trong trình duyệt, không phải mô hình riêng đã fine-tune hoàn chỉnh.
+- Phép tính Excel luôn do engine xác định thực thi, không để model tự tính số.
+- Fine-tuning MM-AI riêng cần huấn luyện ngoài trình duyệt bằng dữ liệu riêng, sau đó đóng gói model MLC mới.

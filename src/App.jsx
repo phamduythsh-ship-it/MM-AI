@@ -1,39 +1,34 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { BarChart3, Bot, FileSpreadsheet, Send, Trash2, Upload } from 'lucide-react'
-import { readWorkbookFromBuffer, resolveSheetNames, workbookMetadata } from '../shared/workbookEngine'
+import React, { useEffect, useRef, useState } from 'react'
+import { BarChart3, Bot, Download, FileSpreadsheet, Send, Trash2, Upload } from 'lucide-react'
+import { ensureLocalModel, LOCAL_MODEL_ID, createAnalysisPlan, explainAnalysis } from './localAI'
+import { workbookMetadata } from '../shared/workbookEngine'
 
-const API_URL = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:8787' : '')).replace(/\/$/, '')
-
-function apiRequest(path, options = {}) {
-  if (!API_URL) throw new Error('Backend chưa được cấu hình. Thiết lập VITE_API_URL khi build ứng dụng.')
-  return fetch(`${API_URL}${path}`, {
-    ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
-  }).then(async (response) => {
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(data.error || `Lỗi API (${response.status})`)
-    return data
-  })
-}
-
-function limitWorkbook(workbook, plan) {
-  const selected = resolveSheetNames(plan?.sheets, workbook).slice(0, 20)
-  return selected.map((sheet) => ({
-    ...sheet,
-    columns: sheet.columns.slice(0, 100),
-    rows: sheet.rows.slice(0, 5000).map((row) => ({ ...row }))
-  }))
+function createExcelWorker() {
+  return new Worker(new URL('./workers/excelWorker.js', import.meta.url), { type: 'module' })
 }
 
 function tableFromResult(result) {
-  if (result?.records?.length) {
-    const first = result.records[0]
-    return {
-      headers: Object.keys(first),
-      rows: result.records.slice(0, 500)
-    }
-  }
-  return null
+  if (!result?.records?.length) return null
+  return { headers: Object.keys(result.records[0]), rows: result.records.slice(0, 500) }
+}
+
+function limitWorkbook(workbook, plan) {
+  const requested = Array.isArray(plan?.sheets) ? plan.sheets : []
+  const normalized = requested.map((name) => String(name).toLowerCase())
+  const selected = requested.length
+    ? workbook.filter((sheet) => {
+        const name = sheet.name.toLowerCase()
+        return normalized.some((requestedName) =>
+          name.includes(requestedName) || requestedName.includes(name)
+        )
+      })
+    : workbook
+
+  return selected.slice(0, 20).map((sheet) => ({
+    ...sheet,
+    columns: sheet.columns.slice(0, 100),
+    rows: sheet.rows.slice(0, 5000)
+  }))
 }
 
 export default function App() {
@@ -41,51 +36,82 @@ export default function App() {
   const [active, setActive] = useState(0)
   const [fileName, setFileName] = useState('')
   const [messages, setMessages] = useState([
-    { role: 'assistant', text: 'Tải file Excel hoặc CSV lên. Tôi sẽ khám phá cấu trúc workbook và phân tích theo yêu cầu của bạn.' }
+    { role: 'assistant', text: 'Tải file Excel hoặc CSV lên. MM-AI sẽ chạy trong trình duyệt, khám phá cấu trúc workbook và phân tích dữ liệu thực.' }
   ])
   const [question, setQuestion] = useState('')
   const [thinking, setThinking] = useState('')
-  const [backend, setBackend] = useState({ state: API_URL ? 'checking' : 'missing', detail: API_URL ? 'Đang kiểm tra backend...' : 'Chưa cấu hình VITE_API_URL' })
+  const [modelStatus, setModelStatus] = useState({ state: 'ready_to_load', detail: 'MM-AI model chưa được tải' })
+  const [modelProgress, setModelProgress] = useState(0)
   const inputRef = useRef(null)
   const messagesRef = useRef(null)
+  const workerRef = useRef(null)
+  const requestIdRef = useRef(0)
+  const pendingRef = useRef(new Map())
 
   const activeSheet = workbook[active]
   const previewRows = activeSheet?.rows || []
   const previewColumns = activeSheet?.columns || []
 
   useEffect(() => {
-    if (!API_URL) return
-    apiRequest('/api/health')
-      .then((data) => setBackend({
-        state: data.apiConfigured ? 'ready' : 'no_key',
-        detail: data.apiConfigured ? `Backend ${data.provider}/${data.model} sẵn sàng` : `Backend đã chạy nhưng thiếu API Key cho ${data.provider}`
-      }))
-      .catch((error) => setBackend({ state: 'offline', detail: error.message }))
+    const worker = createExcelWorker()
+    workerRef.current = worker
+    worker.onmessage = (event) => {
+      const { id, type, payload } = event.data
+      const pending = pendingRef.current.get(id)
+      if (!pending) return
+      pendingRef.current.delete(id)
+      if (type === 'error') pending.reject(new Error(payload.message))
+      else pending.resolve(payload)
+    }
+    return () => worker.terminate()
   }, [])
 
   useEffect(() => {
     if (messagesRef.current) messagesRef.current.scrollTop = messagesRef.current.scrollHeight
   }, [messages, thinking])
 
+  function callWorker(type, payload) {
+    return new Promise((resolve, reject) => {
+      const id = ++requestIdRef.current
+      pendingRef.current.set(id, { resolve, reject })
+      workerRef.current.postMessage({ id, type, payload }, payload.buffer ? [payload.buffer] : [])
+    })
+  }
+
   async function loadFile(file) {
     if (!file) return
-    setThinking(`Đang đọc ${file.name}...`)
+    setThinking(`Đang đọc ${file.name} trong trình duyệt...`)
     try {
       await new Promise((resolve) => requestAnimationFrame(resolve))
       const buffer = await file.arrayBuffer()
-      const loaded = readWorkbookFromBuffer(buffer)
-      if (!loaded.length) throw new Error('Không tìm thấy sheet dữ liệu trong workbook.')
-      setWorkbook(loaded)
+      const response = await callWorker('read', { buffer })
+      if (!response.workbook.length) throw new Error('Không tìm thấy sheet dữ liệu trong workbook.')
+      setWorkbook(response.workbook)
       setActive(0)
       setFileName(file.name)
       setMessages([{
         role: 'assistant',
-        text: `Đã đọc ${loaded.length} sheet. Metadata: ${loaded.map((sheet) => `${sheet.name} (${sheet.rowCount} dòng)`).join(', ')}. Bạn có thể đặt câu hỏi không theo mẫu cố định.`
+        text: `Đã đọc ${response.workbook.length} sheet hoàn toàn trong trình duyệt: ${response.workbook.map((sheet) => `${sheet.name} (${sheet.rowCount} dòng)`).join(', ')}.`
       }])
     } catch (error) {
       setMessages((current) => [...current, { role: 'assistant', text: `Không đọc được file: ${error.message}` }])
     } finally {
       setThinking('')
+    }
+  }
+
+  async function loadModel() {
+    setModelStatus({ state: 'loading', detail: 'Đang tải MM-AI model...' })
+    setModelProgress(0)
+    try {
+      await ensureLocalModel((progress) => {
+        setModelProgress(Math.round((progress.progress || 0) * 100))
+        setModelStatus({ state: 'loading', detail: progress.text || 'Đang tải model...' })
+      })
+      setModelProgress(100)
+      setModelStatus({ state: 'ready', detail: `${LOCAL_MODEL_ID} đã sẵn sàng` })
+    } catch (error) {
+      setModelStatus({ state: 'error', detail: error.message })
     }
   }
 
@@ -97,61 +123,50 @@ export default function App() {
       setQuestion('')
       return
     }
+
     setMessages((current) => [...current, { role: 'user', text }])
     setQuestion('')
-    setThinking('AI đang hiểu câu hỏi và lập kế hoạch phân tích...')
 
     try {
-      const planResponse = await apiRequest('/api/plan', {
-        method: 'POST',
-        body: JSON.stringify({
-          question: text,
-          workbook: workbookMetadata(workbook),
-          history: messages.slice(-8)
-        })
+      setThinking('Đang tải hoặc khởi tạo MM-AI model...')
+      await ensureLocalModel((progress) => {
+        setModelProgress(Math.round((progress.progress || 0) * 100))
+        setModelStatus({ state: 'loading', detail: progress.text || 'Đang tải model...' })
       })
-      const plan = planResponse.plan
-      setThinking('Bộ xử lý đang truy vấn và tính toán dữ liệu...')
-      const executeResponse = await apiRequest('/api/execute', {
-        method: 'POST',
-        body: JSON.stringify({
-          plan,
-          workbook: limitWorkbook(workbook, plan)
-        })
-      })
-      setThinking('AI đang đối chiếu kết quả và viết câu trả lời...')
-      const explanation = await apiRequest('/api/explain', {
-        method: 'POST',
-        body: JSON.stringify({
-          question: text,
-          plan,
-          result: executeResponse.result,
-          history: messages.slice(-8)
-        })
+      setModelStatus({ state: 'ready', detail: `${LOCAL_MODEL_ID} đã sẵn sàng` })
+
+      setThinking('MM-AI đang hiểu câu hỏi và lập kế hoạch...')
+      const plan = await createAnalysisPlan(text, workbookMetadata(workbook), messages.slice(-8))
+      setThinking('Bộ xử lý Excel đang truy vấn và tính toán...')
+      const response = await callWorker('execute', {
+        plan,
+        workbook: limitWorkbook(workbook, plan)
       })
 
-      const fallbackTable = tableFromResult(executeResponse.result)
-      const table = explanation.tableHeaders?.length
-        ? {
-            headers: explanation.tableHeaders,
-            rows: (explanation.tableRows || []).map((row) =>
-              Array.isArray(row) ? Object.fromEntries(explanation.tableHeaders.map((header, index) => [header, row[index]])) : row
-            )
-          }
-        : fallbackTable
-
+      setThinking('MM-AI đang đối chiếu kết quả thực và viết câu trả lời...')
+      const explanation = await explainAnalysis(text, plan, response.result, messages.slice(-8))
+      const table = tableFromResult(response.result)
       setMessages((current) => [...current, {
         role: 'assistant',
         text: explanation.answer,
-        table,
-        sources: explanation.sources?.length ? explanation.sources : executeResponse.result.sources,
+        table: explanation.tableHeaders?.length
+          ? {
+              headers: explanation.tableHeaders,
+              rows: (explanation.tableRows || []).map((row) =>
+                Array.isArray(row)
+                  ? Object.fromEntries(explanation.tableHeaders.map((header, index) => [header, row[index]]))
+                  : row
+              )
+            }
+          : table,
+        sources: explanation.sources?.length ? explanation.sources : response.result.sources,
         confidence: explanation.confidence,
         plan
       }])
     } catch (error) {
       setMessages((current) => [...current, {
         role: 'assistant',
-        text: `Phân tích thất bại: ${error.message}`
+        text: `MM-AI không thể phân tích: ${error.message}`
       }])
     } finally {
       setThinking('')
@@ -180,21 +195,20 @@ export default function App() {
         <div className="sheets">
           {workbook.map((sheet, index) => (
             <button key={sheet.name} className={index === active ? 'sheet active' : 'sheet'} onClick={() => setActive(index)}>
-              {sheet.name}
-              <small>{sheet.rowCount} dòng</small>
+              {sheet.name}<small>{sheet.rowCount} dòng</small>
             </button>
           ))}
         </div>
-        <div className={`backend-status ${backend.state}`}>
-          <span />
-          {backend.detail}
-        </div>
+        <button className={`model-status ${modelStatus.state}`} onClick={loadModel} disabled={modelStatus.state === 'loading'}>
+          <Download size={14} />
+          <span>{modelStatus.detail}{modelStatus.state === 'loading' ? ` • ${modelProgress}%` : ''}</span>
+        </button>
         <button className="clear" onClick={clearWorkbook}><Trash2 size={16} /> Xóa dữ liệu</button>
       </aside>
 
       <section className="chat">
         <header>
-          <div><Bot size={20} /><b>Trợ lý phân tích dữ liệu</b></div>
+          <div><Bot size={20} /><b>MM-AI Trợ lý dữ liệu</b></div>
           <span>{activeSheet ? `${activeSheet.name} • ${activeSheet.rowCount} dòng` : 'Chưa có workbook'}</span>
         </header>
         <div className="messages" ref={messagesRef}>
@@ -206,23 +220,15 @@ export default function App() {
                 {message.table?.headers?.length > 0 && (
                   <div className="result-table-wrap">
                     <table className="result-table">
-                      <thead>
-                        <tr>{message.table.headers.map((header) => <th key={header}>{header}</th>)}</tr>
-                      </thead>
-                      <tbody>
-                        {message.table.rows.map((row, rowIndex) => (
-                          <tr key={rowIndex}>
-                            {message.table.headers.map((header) => <td key={header}>{String(row[header] ?? '')}</td>)}
-                          </tr>
-                        ))}
-                      </tbody>
+                      <thead><tr>{message.table.headers.map((header) => <th key={header}>{header}</th>)}</tr></thead>
+                      <tbody>{message.table.rows.map((row, rowIndex) => (
+                        <tr key={rowIndex}>{message.table.headers.map((header) => <td key={header}>{String(row[header] ?? '')}</td>)}</tr>
+                      ))}</tbody>
                     </table>
                   </div>
                 )}
                 {message.sources?.length > 0 && (
-                  <div className="sources">
-                    <b>Nguồn dữ liệu:</b> {message.sources.slice(0, 12).map((source) => `${source.sheet || source.name || '?'}${source.row ? `, dòng ${source.row}` : ''}`).join(' • ')}
-                  </div>
+                  <div className="sources"><b>Nguồn dữ liệu:</b> {message.sources.slice(0, 12).map((source) => `${source.sheet || '?'}${source.row ? `, dòng ${source.row}` : ''}`).join(' • ')}</div>
                 )}
               </div>
             </div>
@@ -239,7 +245,7 @@ export default function App() {
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
             onKeyDown={(event) => event.key === 'Enter' && !event.shiftKey && send()}
-            placeholder="Hỏi về dữ liệu, so sánh, xu hướng hoặc tổng hợp..."
+            placeholder="Hỏi, so sánh, tổng hợp hoặc phân tích dữ liệu..."
           />
           <button onClick={send} disabled={Boolean(thinking)} aria-label="Gửi"><Send size={19} /></button>
         </div>
@@ -251,13 +257,9 @@ export default function App() {
           <div className="table-wrap">
             <table>
               <thead><tr>{previewColumns.slice(0, 20).map((column) => <th key={column.name} title={column.type}>{column.name}</th>)}</tr></thead>
-              <tbody>
-                {previewRows.slice(0, 100).map((row) => (
-                  <tr key={row.rowNumber}>
-                    {previewColumns.slice(0, 20).map((column) => <td key={column.name}>{String(row.values[column.name] ?? '')}</td>)}
-                  </tr>
-                ))}
-              </tbody>
+              <tbody>{previewRows.slice(0, 100).map((row) => (
+                <tr key={row.rowNumber}>{previewColumns.slice(0, 20).map((column) => <td key={column.name}>{String(row.values[column.name] ?? '')}</td>)}</tr>
+              ))}</tbody>
             </table>
           </div>
         </aside>

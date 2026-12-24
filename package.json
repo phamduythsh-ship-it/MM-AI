@@ -8,22 +8,15 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "vite --host 0.0.0.0",
-    "server": "node server/index.js",
-    "dev:all": "concurrently -k -n WEB,API \"npm run dev\" \"npm run server\"",
     "test": "node --test"
   },
   "dependencies": {
+    "@mlc-ai/web-llm": "^0.2.89",
     "@vitejs/plugin-react": "latest",
-    "cors": "latest",
-    "dotenv": "latest",
-    "express": "latest",
     "lucide-react": "latest",
     "react": "latest",
     "react-dom": "latest",
     "vite": "latest",
     "xlsx": "^0.18.5"
-  },
-  "devDependencies": {
-    "concurrently": "latest"
   }
 }
