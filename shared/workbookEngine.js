@@ -81,11 +81,29 @@ function extractTableRegions(grid) {
     }
 
     if (dataRows.length < 1 || (numericEvidence === 0 && dataRows.length < 3)) continue
-    const contextRows = grid.slice(Math.max(0, headerIndex - 2), headerIndex)
-    const title = contextRows
-      .map((row) => row.map((value) => String(value ?? '').trim()).filter(Boolean).join(' '))
-      .filter(Boolean)
-      .join(' ')
+    const contextRows = []
+    let blankRows = 0
+    for (let contextIndex = headerIndex - 1; contextIndex >= Math.max(0, headerIndex - 8); contextIndex--) {
+      const row = grid[contextIndex] || []
+      const values = row.map((value) => String(value ?? '').trim()).filter(Boolean)
+      if (!values.length) {
+        blankRows++
+        if (blankRows > 2 && contextRows.length) break
+        continue
+      }
+      blankRows = 0
+      const hasDateValue = row.some((value) =>
+        value instanceof Date ||
+        (typeof value === 'number' && value >= 20000 && value <= 80000) ||
+        (typeof value === 'string' && /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i.test(value))
+      )
+      const hasNumericCell = row.some((value) => typeof value === 'number' && !(value >= 20000 && value <= 80000))
+      if (hasNumericCell && !hasDateValue && contextRows.length) break
+      contextRows.unshift(values.join(' '))
+      if (hasDateValue) break
+      if (values.length > 2 && contextRows.length) break
+    }
+    const title = contextRows.join(' ')
     const region = {
       headerRow: headerIndex + 1,
       title,

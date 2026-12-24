@@ -135,17 +135,25 @@ test('local parser groups a new English comparison request by month', () => {
 })
 
 test('finds a titled subtable in a date-named sheet and filters its department', () => {
+  const date = new Date(2026, 9, 3)
   const workbook = profileWorkbook(workbookFromRows({
     '3 Oct': [
-      ['3 Oct', 'INSPECTION', ''],
-      ['DEPARTMENT', 'TOTAL', 'COMPLETED'],
-      ['SIZING', 45, 28],
-      ['WEAVING', 169, 169],
-      ['', '', ''],
-      ['3 Oct', 'REPAIR LOG', ''],
+      [date, 'REPAIR LOG', ''],
       ['DEPARTMENT', 'TOTAL', ''],
       ['SIZING', 4, ''],
-      ['WEAVING', 19, '']
+      ['WEAVING', 19, ''],
+      ['TOTAL', 23, ''],
+      ['', '', ''],
+      [date, 'REQUEST', ''],
+      ['DEPARTMENT', 'TOTAL', ''],
+      ['SIZING', 0, ''],
+      ['TOTAL', 0, ''],
+      ['', '', ''],
+      [date, 'INSPECTION', ''],
+      ['DEPARTMENT', 'TOTAL', ''],
+      ['SIZING', 45, ''],
+      ['WEAVING', 169, ''],
+      ['TOTAL', 214, '']
     ]
   }))
   const plan = planLocalAnalysis('lấy dữ liệu repair log ngày 3/10 của sizing', workbook)

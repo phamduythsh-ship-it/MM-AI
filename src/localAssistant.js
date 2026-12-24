@@ -265,6 +265,11 @@ export function planLocalAnalysis(question, workbook) {
           )
           if (!dateAllowed) return false
         }
+        const normalizedQuestion = normalizeText(question)
+        const normalizedTitle = normalizeText(table.title)
+        if (normalizedQuestion.includes('repair') || normalizedQuestion.includes('repair log')) {
+          return normalizedTitle.includes('repair')
+        }
         return semanticMatchScore(question, table.title) >= 0.55
       })
       .map((table) => ({ sheet: sheet.name, headerRow: table.headerRow, title: table.title }))
