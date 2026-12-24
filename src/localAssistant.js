@@ -100,9 +100,10 @@ function parseDateMention(question) {
 }
 
 function dateMatches(left, right) {
-  return Boolean(left && right && left.month === right.month &&
-    (!left.day || !right.day || left.day === right.day) &&
-    (!left.year || !right.year || left.year === right.year))
+  if (!left || !right || left.month !== right.month) return false
+  if (right.day !== null && right.day !== undefined && left.day !== right.day) return false
+  if (right.year && left.year && left.year !== right.year) return false
+  return true
 }
 
 function findBestColumn(question, sheets, requiredType) {
@@ -215,17 +216,57 @@ export function planLocalAnalysis(question, workbook) {
   const dateSheets = dateMention
     ? workbook.filter((sheet) => dateMatches(parseDateMention(sheet.name), dateMention)).map((sheet) => sheet.name)
     : []
+  const dateDataSheets = dateMention
+    ? workbook.filter((sheet) =>
+        (sheet.tables || []).some((table) =>
+          table.columns.some((column) =>
+            column.type === 'date' && table.rows.some((row) =>
+              dateMatches(parseDateMention(String(row.values[column.name] ?? '')), dateMention)
+            )
+          )
+        )
+      ).map((sheet) => sheet.name)
+    : []
   const sheets = explicitlyMentionedSheets.length
     ? explicitlyMentionedSheets
-    : dateSheets.length
-      ? dateSheets
+    : dateMention
+      ? [...new Set([...dateSheets, ...dateDataSheets])]
       : []
   const relevantSheets = sheets.length
     ? workbook.filter((sheet) => sheets.includes(sheet.name))
-    : workbook
+    : dateMention
+    ? workbook.filter((sheet) => dateMatches(parseDateMention(sheet.name), dateMention))
+      : workbook
+  const exactDateSources = dateMention
+    ? relevantSheets.flatMap((sheet) => {
+        const sheetDateMatches = dateMatches(parseDateMention(sheet.name), dateMention)
+        return (sheet.tables || [])
+          .filter((table) => {
+            const tableDate = parseDateMention(table.title)
+            const sectionMentionsDate = tableDate && tableDate.day !== null && tableDate.day !== undefined
+            const tableHasMatchingDate = table.columns.some((column) =>
+              column.type === 'date' && table.rows.some((row) =>
+                dateMatches(parseDateMention(String(row.values[column.name] ?? '')), dateMention)
+              )
+            )
+            return sectionMentionsDate
+              ? dateMatches(tableDate, dateMention)
+              : sheetDateMatches || tableHasMatchingDate
+          })
+          .map((table) => ({ sheet: sheet.name, headerRow: table.headerRow, title: table.title }))
+      })
+    : []
   const tableSections = relevantSheets.flatMap((sheet) =>
     (sheet.tables || [])
-      .filter((table) => semanticMatchScore(question, table.title) >= 0.55)
+      .filter((table) => {
+        if (dateMention) {
+          const dateAllowed = exactDateSources.some((source) =>
+            source.sheet === sheet.name && source.headerRow === table.headerRow
+          )
+          if (!dateAllowed) return false
+        }
+        return semanticMatchScore(question, table.title) >= 0.55
+      })
       .map((table) => ({ sheet: sheet.name, headerRow: table.headerRow, title: table.title }))
   )
   const numericTarget = operation === 'sum' || operation === 'avg' || operation === 'min' || operation === 'max'
@@ -274,6 +315,16 @@ export function planLocalAnalysis(question, workbook) {
     intent: operation,
     sheets,
     tableSections,
+    dateMention,
+    dateMatched: !dateMention || (relevantSheets.length > 0 && (
+      exactDateSources.length > 0 ||
+      relevantSheets.some((sheet) => sheet.columns.some((column) =>
+        column.type === 'date' && sheet.rows.some((row) =>
+          dateMatches(parseDateMention(String(row.values[column.name] ?? '')), dateMention)
+        )
+      )) ||
+      relevantSheets.some((sheet) => exactDateSources.length === 0 && !sheet.tables?.length && dateSheets.includes(sheet.name))
+    )),
     columns: [],
     conditions,
     searchTerms,
@@ -291,6 +342,10 @@ function fmt(value) {
 }
 
 export function explainLocalResult(question, plan, result) {
+  if (!plan.dateMatched) {
+    const date = plan.dateMention
+    return `Không tìm thấy nguồn dữ liệu đúng ngày ${date?.day ?? ''}/${date?.month ?? ''}${date?.year ? `/${date.year}` : ''}. Tôi không thay bằng ngày gần nhất hoặc ngày khác.`
+  }
   if (plan.unsupported) {
     return `Tôi nhận ra bạn muốn phân tích dạng “${plan.intent}”, nhưng chưa xác định chắc chắn cột số cần tính từ cấu trúc file. Hãy nêu tên cột hoặc mở sheet để xem tiêu đề.`
   }

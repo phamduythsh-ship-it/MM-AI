@@ -199,12 +199,17 @@ export function workbookMetadata(workbook) {
 export function resolveSheetNames(requestedNames, workbook) {
   if (!Array.isArray(requestedNames) || requestedNames.length === 0) return workbook
   const exact = requestedNames.map((name) => normalizeText(name))
-  return workbook.filter((sheet) => {
+  const exactMatches = workbook.filter((sheet) => exact.includes(normalizeText(sheet.name)))
+  if (exactMatches.length) return exactMatches
+  const partialMatches = workbook.filter((sheet) => {
     const name = normalizeText(sheet.name)
-    return exact.includes(name) || exact.some((requested) =>
-      name.includes(requested) || requested.includes(name)
-    )
+    return exact.some((requested) => {
+      const requestHasDate = /\d/.test(requested)
+      if (requestHasDate) return false
+      return name.includes(requested) || requested.includes(name)
+    })
   })
+  return partialMatches
 }
 
 export function resolveColumnNames(requestedNames, sheet) {

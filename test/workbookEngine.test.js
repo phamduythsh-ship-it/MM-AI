@@ -156,3 +156,47 @@ test('finds a titled subtable in a date-named sheet and filters its department',
   assert.equal(result.records[0].DEPARTMENT, 'SIZING')
   assert.equal(result.records[0].TOTAL, 4)
 })
+
+test('3/10 selects only 3 Oct, never 13 Oct or 23 Oct', () => {
+  const workbook = profileWorkbook(workbookFromRows({
+    '3 Oct': [
+      ['3 Oct', 'REPAIR LOG'],
+      ['DEPARTMENT', 'TOTAL'],
+      ['SIZING', 3]
+    ],
+    '13 Oct': [
+      ['13 Oct', 'REPAIR LOG'],
+      ['DEPARTMENT', 'TOTAL'],
+      ['SIZING', 13]
+    ],
+    '23 Oct': [
+      ['23 Oct', 'REPAIR LOG'],
+      ['DEPARTMENT', 'TOTAL'],
+      ['SIZING', 23]
+    ]
+  }))
+  const plan = planLocalAnalysis('lấy dữ liệu repair log ngày 3/10 của sizing', workbook)
+  assert.deepEqual(plan.sheets, ['3 Oct'])
+  const result = executePlan(plan, workbook)
+  assert.equal(result.records.length, 1)
+  assert.equal(result.records[0].TOTAL, 3)
+})
+
+test('does not silently substitute another October day when requested day is missing', () => {
+  const workbook = profileWorkbook(workbookFromRows({
+    '13 Oct': [
+      ['13 Oct', 'REPAIR LOG'],
+      ['DEPARTMENT', 'TOTAL'],
+      ['SIZING', 13]
+    ],
+    '23 Oct': [
+      ['23 Oct', 'REPAIR LOG'],
+      ['DEPARTMENT', 'TOTAL'],
+      ['SIZING', 23]
+    ]
+  }))
+  const question = 'lấy dữ liệu repair log ngày 3/10 của sizing'
+  const plan = planLocalAnalysis(question, workbook)
+  assert.equal(plan.dateMatched, false)
+  assert.match(explainLocalResult(question, plan, { records: [] }), /không tìm thấy nguồn dữ liệu đúng ngày 3\/10/i)
+})
