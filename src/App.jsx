@@ -213,12 +213,22 @@ export default function App() {
     const text = question.trim()
     if (!text) return
     const result = analyze(text)
+    const normalizedResult = typeof result === 'string'
+      ? null
+      : {
+          ...result,
+          headers: result.headers || (
+            result.records?.[0]
+              ? Object.keys(result.records[0])
+              : []
+          )
+        }
     setMessages((m) => [
       ...m,
       { role: 'user', text },
-      typeof result === 'string'
+      normalizedResult === null
         ? { role: 'assistant', text: result }
-        : { role: 'assistant', table: true, title: result.title, headers: result.headers, records: result.records }
+        : { role: 'assistant', table: true, title: normalizedResult.title, headers: normalizedResult.headers, records: normalizedResult.records }
     ])
     setQuestion('')
   }
@@ -253,11 +263,9 @@ export default function App() {
                     <div className="result-table-wrap">
                       <table className="result-table">
                         {(() => {
-                          const headers = m.headers || (
-                            m.records[0]
-                              ? Object.keys(m.records[0])
-                              : ['Sheet', 'Department', 'TOTAL', 'COMPLETED', 'NOT COMPLETED', 'ABNORM']
-                          )
+                          const headers = m.headers?.length
+                            ? m.headers
+                            : (m.records?.[0] ? Object.keys(m.records[0]) : [])
                           return (
                             <>
                               <thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead>
