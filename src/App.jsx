@@ -147,6 +147,7 @@ export default function App() {
               return {
                 table: true,
                 title: `Kết quả ngày ${day}/${month} - INSPECTION`,
+                headers: ['Sheet', 'Department', 'TOTAL', 'COMPLETED', 'NOT COMPLETED', 'ABNORM'],
                 records
               }
             }
@@ -197,7 +198,12 @@ export default function App() {
     }
 
     if (matches.length) {
-      return { table: true, title: `Tìm thấy dữ liệu trên toàn bộ workbook (${matches.length} ô khớp):`, records: matches.slice(0, 300) }
+      return {
+        table: true,
+        title: `Tìm thấy dữ liệu trên toàn bộ workbook (${matches.length} ô khớp):`,
+        headers: ['sheet', 'row', 'column', 'value'],
+        records: matches.slice(0, 300)
+      }
     }
 
     return `Không tìm thấy nội dung khớp trên toàn bộ ${sheets.length} sheet. Thử ghi ngày, tên xưởng hoặc từ khóa có trong file.`
@@ -246,12 +252,23 @@ export default function App() {
                     <p><strong>{m.title}</strong></p>
                     <div className="result-table-wrap">
                       <table className="result-table">
-                        <thead><tr>{(m.headers || ['Sheet','Department','TOTAL','COMPLETED','NOT COMPLETED','ABNORM']).map((header) => <th key={header}>{header}</th>)}</tr></thead>
-                        <tbody>{m.records.map((record, j) => (
-                          <tr key={j}>
-                            {(m.headers || ['Sheet','Department','TOTAL','COMPLETED','NOT COMPLETED','ABNORM']).map((header) => <td key={header}>{record[header] ?? ''}</td>)}
-                          </tr>
-                        ))}</tbody>
+                        {(() => {
+                          const headers = m.headers || (
+                            m.records[0]
+                              ? Object.keys(m.records[0])
+                              : ['Sheet', 'Department', 'TOTAL', 'COMPLETED', 'NOT COMPLETED', 'ABNORM']
+                          )
+                          return (
+                            <>
+                              <thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead>
+                              <tbody>{m.records.map((record, j) => (
+                                <tr key={j}>
+                                  {headers.map((header) => <td key={header}>{record[header] ?? ''}</td>)}
+                                </tr>
+                              ))}</tbody>
+                            </>
+                          )
+                        })()}
                       </table>
                     </div>
                   </>
