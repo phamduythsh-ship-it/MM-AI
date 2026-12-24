@@ -29,7 +29,8 @@ export default function App() {
       const ws = workbook.Sheets[name]
       return {
         name,
-        rows: XLSX.utils.sheet_to_json(ws, { defval: '', raw: false, blankrows: false })
+        rows: XLSX.utils.sheet_to_json(ws, { defval: '', raw: false, blankrows: false }),
+        grid: XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false, blankrows: false })
       }
     })
     setSheets(loaded)
@@ -40,6 +41,52 @@ export default function App() {
   function analyze(text) {
     const q = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     if (!sheets.length) return 'Bạn hãy tải file Excel trước.'
+
+    const dateMatch = text.match(/(?:ngay\s*)?(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?/i)
+    if (dateMatch) {
+      const day = Number(dateMatch[1])
+      const month = Number(dateMatch[2])
+      const dateText = `${day}/${month}`
+      for (const sheet of sheets) {
+        const grid = sheet.grid || []
+        for (let r = 0; r < grid.length; r++) {
+          const dateRow = grid[r].some((value) => String(value).includes(dateText) || String(value).match(new RegExp(`${day}[./-]${month}`, 'i')))
+          if (!dateRow) continue
+          for (let h = Math.max(0, r - 2); h < Math.min(grid.length, r + 25); h++) {
+            const header = grid[h].map((value) => String(value).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
+            const departmentIndex = header.findIndex((value) => value.includes('department') || value.includes('bo phan') || value.includes('xuong'))
+            const totalIndex = header.findIndex((value) => value === 'total' || value.includes('tong'))
+            const completedIndex = header.findIndex((value) => value.includes('completed') || value.includes('hoan thanh'))
+            const notCompletedIndex = header.findIndex((value) => value.includes('not completed') || value.includes('chua hoan thanh'))
+            const abnormalIndex = header.findIndex((value) => value.includes('abnorm'))
+            if (departmentIndex < 0 || totalIndex < 0 || completedIndex < 0) continue
+
+            const records = []
+            for (let i = h + 1; i < grid.length && i < h + 40; i++) {
+              const department = String(grid[i][departmentIndex] ?? '').trim()
+              if (!department || department.toLowerCase() === 'department') continue
+              if (department.toLowerCase().startsWith('total')) continue
+              if (grid[i].every((value) => String(value ?? '').trim() === '')) continue
+              records.push({
+                Sheet: sheet.name,
+                Department: department,
+                TOTAL: String(grid[i][totalIndex] ?? ''),
+                COMPLETED: String(grid[i][completedIndex] ?? ''),
+                'NOT COMPLETED': notCompletedIndex >= 0 ? String(grid[i][notCompletedIndex] ?? '') : String(grid[i][completedIndex + 1] ?? ''),
+                ABNORM: abnormalIndex >= 0 ? String(grid[i][abnormalIndex] ?? '') : '0'
+              })
+            }
+            if (records.length) {
+              return {
+                table: true,
+                title: `Kết quả ngày ${day}/${month} - INSPECTION`,
+                records
+              }
+            }
+          }
+        }
+      }
+    }
 
     if (/có bao nhiêu (dòng|bản ghi)|bao nhiêu dòng|tổng số dòng/.test(q)) {
       const count = sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0)
@@ -135,9 +182,11 @@ export default function App() {
                     <p><strong>{m.title}</strong></p>
                     <div className="result-table-wrap">
                       <table className="result-table">
-                        <thead><tr><th>Sheet</th><th>Dòng</th><th>Cột</th><th>Giá trị</th></tr></thead>
+                        <thead><tr>{['Sheet','Department','TOTAL','COMPLETED','NOT COMPLETED','ABNORM'].map((header) => <th key={header}>{header}</th>)}</tr></thead>
                         <tbody>{m.records.map((record, j) => (
-                          <tr key={j}><td>{record.sheet}</td><td>{record.row}</td><td>{record.column}</td><td>{record.value}</td></tr>
+                          <tr key={j}>
+                            {['Sheet','Department','TOTAL','COMPLETED','NOT COMPLETED','ABNORM'].map((header) => <td key={header}>{record[header] ?? ''}</td>)}
+                          </tr>
                         ))}</tbody>
                       </table>
                     </div>
