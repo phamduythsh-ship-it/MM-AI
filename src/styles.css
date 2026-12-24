@@ -27,6 +27,10 @@ button, input { font: inherit; }
 .bubble { max-width: 78%; background: #f1f5f9; border-radius: 12px 12px 12px 3px; padding: 10px 13px; line-height: 1.55; font-size: 14px; }
 .bubble p { margin: 0 0 5px; }
 .bubble p:last-child { margin: 0; }
+.result-table-wrap { max-width: 100%; max-height: 330px; overflow: auto; border: 1px solid #dbe3ec; border-radius: 8px; background: white; }
+.result-table { min-width: 520px; }
+.result-table th, .result-table td { border-bottom: 1px solid #e8edf3; border-right: 1px solid #e8edf3; padding: 8px 10px; text-align: left; vertical-align: top; }
+.result-table th { position: sticky; top: 0; background: #eaf0f6; z-index: 2; }
 .message.user .bubble { background: #0f172a; color: white; border-radius: 12px 12px 3px 12px; }
 .composer { margin: 12px 18px 20px; border: 1px solid #dbe3ec; border-radius: 12px; display: flex; align-items: center; padding: 5px; box-shadow: 0 5px 20px rgba(15,23,42,.05); }
 .composer input { flex: 1; border: 0; outline: 0; padding: 10px; min-width: 0; }

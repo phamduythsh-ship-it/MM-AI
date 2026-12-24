@@ -27,81 +27,82 @@ export default function App() {
     const workbook = XLSX.read(buffer, { type: 'array', cellDates: true })
     const loaded = workbook.SheetNames.map((name) => {
       const ws = workbook.Sheets[name]
-      return { name, rows: XLSX.utils.sheet_to_json(ws, { defval: '' }) }
+      return {
+        name,
+        rows: XLSX.utils.sheet_to_json(ws, { defval: '', raw: false, blankrows: false })
+      }
     })
     setSheets(loaded)
     setActive(0)
-    setMessages([{ role: 'assistant', text: `Đã đọc **${file.name}** gồm ${loaded.length} sheet và ${loaded[0]?.rows.length || 0} dòng ở sheet đầu tiên. Bạn muốn phân tích gì?` }])
+    setMessages([{ role: 'assistant', text: `Đã đọc **${file.name}** gồm ${loaded.length} sheet. Mọi câu hỏi sẽ tìm trên toàn bộ workbook, không chỉ sheet đang xem.` }])
   }
 
   function analyze(text) {
-    const q = text.toLowerCase()
-    if (!rows.length) return 'Bạn hãy tải file Excel trước.'
+    const q = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    if (!sheets.length) return 'Bạn hãy tải file Excel trước.'
 
     if (/có bao nhiêu (dòng|bản ghi)|bao nhiêu dòng|tổng số dòng/.test(q)) {
-      return `Sheet **${sheets[active].name}** có **${rows.length} dòng dữ liệu**.`
+      const count = sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0)
+      return `Toàn bộ workbook có **${count} dòng dữ liệu** trên **${sheets.length} sheet**.`
     }
 
     if (/tên cột|các cột|bao nhiêu cột|cột nào/.test(q)) {
-      return `Các cột trong sheet này: **${columns.join(', ') || 'không có'}**.`
+      const names = [...new Set(sheets.flatMap((sheet) => sheet.rows.flatMap((row) => Object.keys(row))))]
+      return `Các cột trong toàn bộ workbook: **${names.join(', ') || 'không có'}**.`
     }
 
-    if (/tổng|sum|cộng/.test(q)) {
-      const candidates = columns.filter((c) => rows.some((r) => typeof r[c] === 'number'))
-      if (!candidates.length) return 'Không tìm thấy cột số để tính tổng.'
-      const sums = candidates.map((c) => {
-        const total = rows.reduce((n, r) => n + (typeof r[c] === 'number' ? r[c] : 0), 0)
-        return `- **${c}:** ${money(total)}`
-      })
-      return `Tổng các cột số:\n${sums.join('\n')}`
-    }
-
-    if (/trung bình|average|mean/.test(q)) {
-      const values = []
-      columns.forEach((c) => {
-        const nums = rows.map((r) => r[c]).filter((v) => typeof v === 'number')
-        if (nums.length) values.push(`- **${c}:** ${money(nums.reduce((a, b) => a + b, 0) / nums.length)}`)
-      })
-      return values.length ? `Giá trị trung bình:\n${values.join('\n')}` : 'Không tìm thấy cột số.'
-    }
-
-    if (/cao nhất|lớn nhất|max/.test(q)) {
-      const found = []
-      columns.forEach((c) => {
-        const nums = rows.map((r) => r[c]).filter((v) => typeof v === 'number')
-        if (nums.length) found.push(`- **${c}:** ${money(Math.max(...nums))}`)
-      })
-      return found.length ? `Giá trị lớn nhất:\n${found.join('\n')}` : 'Không tìm thấy cột số.'
-    }
-
-    if (/thấp nhất|nhỏ nhất|min/.test(q)) {
-      const found = []
-      columns.forEach((c) => {
-        const nums = rows.map((r) => r[c]).filter((v) => typeof v === 'number')
-        if (nums.length) found.push(`- **${c}:** ${money(Math.min(...nums))}`)
-      })
-      return found.length ? `Giá trị nhỏ nhất:\n${found.join('\n')}` : 'Không tìm thấy cột số.'
-    }
-
+    const dateMatch = text.match(/(?:ngay\s*)?(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?/i)
+    const deptTerms = ['sizing', 'weaving', 'dyeing', 'finishing', 'cutting', 'sewing', 'shower towel', 'utility', 'set+qc']
+    const dept = deptTerms.find((term) => q.includes(term.normalize('NFD').replace(/[\u0300-\u036f]/g, '')))
     const matches = []
-    const terms = text.trim().split(/\s+/).filter((t) => t.length > 1)
-    rows.forEach((r, i) => {
-      const haystack = Object.values(r).join(' ').toLowerCase()
-      if (terms.some((t) => haystack.includes(t.toLowerCase()))) matches.push({ index: i + 1, row: r })
-    })
+
+    for (const sheet of sheets) {
+      sheet.rows.forEach((row, index) => {
+        const entries = Object.entries(row)
+        const haystack = entries.map(([, value]) => String(value ?? '')).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        let matchesQuery = true
+
+        if (dateMatch) {
+          const day = Number(dateMatch[1])
+          const month = Number(dateMatch[2])
+          matchesQuery = haystack.includes(`${day}/${month}`) ||
+            haystack.includes(`${day}-${month}`) ||
+            haystack.includes(`${day}.${month}`)
+        }
+        if (dept) matchesQuery = matchesQuery && haystack.includes(dept)
+        if (!dateMatch && !dept) {
+          const terms = text.trim().toLowerCase().split(/\s+/).filter((term) => term.length > 1)
+          matchesQuery = terms.every((term) => haystack.includes(term))
+        }
+
+        if (matchesQuery) {
+          entries.forEach(([column, value]) => {
+            if (String(value ?? '').trim()) {
+              matches.push({ sheet: sheet.name, row: index + 1, column, value: String(value) })
+            }
+          })
+        }
+      })
+    }
 
     if (matches.length) {
-      const preview = matches.slice(0, 5).map((m) => `- Dòng ${m.index}: ${Object.entries(m.row).map(([k, v]) => `${k}: ${String(v)}`).join(' | ')}`).join('\n')
-      return `Tìm thấy **${matches.length} dòng** phù hợp:\n${preview}${matches.length > 5 ? '\n- ...' : ''}`
+      return { table: true, title: `Tìm thấy dữ liệu trên toàn bộ workbook (${matches.length} ô khớp):`, records: matches.slice(0, 300) }
     }
 
-    return `Tôi đã tìm trên sheet **${sheets[active].name}** nhưng chưa tìm thấy nội dung khớp. Thử hỏi: “tổng”, “trung bình”, “cao nhất”, “thấp nhất”, “bao nhiêu dòng” hoặc tên dữ liệu cần tìm.`
+    return `Không tìm thấy nội dung khớp trên toàn bộ ${sheets.length} sheet. Thử ghi ngày, tên xưởng hoặc từ khóa có trong file.`
   }
 
   function send() {
     const text = question.trim()
     if (!text) return
-    setMessages((m) => [...m, { role: 'user', text }, { role: 'assistant', text: analyze(text) }])
+    const result = analyze(text)
+    setMessages((m) => [
+      ...m,
+      { role: 'user', text },
+      typeof result === 'string'
+        ? { role: 'assistant', text: result }
+        : { role: 'assistant', table: true, title: result.title, records: result.records }
+    ])
     setQuestion('')
   }
 
@@ -125,7 +126,28 @@ export default function App() {
       <section className="chat">
         <header><div><Bot size={20} /><b>Trợ lý phân tích dữ liệu</b></div><span>{active >= 0 && sheets[active] ? sheets[active].name : 'Chưa có sheet'}</span></header>
         <div className="messages">
-          {messages.map((m, i) => <div key={i} className={`message ${m.role}`}><div className="avatar">{m.role === 'assistant' ? <Bot size={17} /> : 'Bạn'}</div><div className="bubble">{m.text.split('\n').map((line, j) => <p key={j} dangerouslySetInnerHTML={{ __html: line.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>') }} />)}</div></div>)}
+          {messages.map((m, i) => (
+            <div key={i} className={`message ${m.role}`}>
+              <div className="avatar">{m.role === 'assistant' ? <Bot size={17} /> : 'Bạn'}</div>
+              <div className="bubble">
+                {m.table ? (
+                  <>
+                    <p><strong>{m.title}</strong></p>
+                    <div className="result-table-wrap">
+                      <table className="result-table">
+                        <thead><tr><th>Sheet</th><th>Dòng</th><th>Cột</th><th>Giá trị</th></tr></thead>
+                        <tbody>{m.records.map((record, j) => (
+                          <tr key={j}><td>{record.sheet}</td><td>{record.row}</td><td>{record.column}</td><td>{record.value}</td></tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  </>
+                ) : m.text.split('\n').map((line, j) => (
+                  <p key={j} dangerouslySetInnerHTML={{ __html: line.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>') }} />
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
         <div className="composer"><input value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} placeholder="Hỏi dữ liệu: tổng doanh thu, dòng cao nhất…" /><button onClick={send} aria-label="Gửi"><Send size={19} /></button></div>
       </section>
