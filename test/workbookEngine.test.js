@@ -133,3 +133,26 @@ test('local parser groups a new English comparison request by month', () => {
   assert.equal(result.records.length, 2)
   assert.equal(result.records.find((record) => record.Date === '2025-01').sum_Revenue, 200)
 })
+
+test('finds a titled subtable in a date-named sheet and filters its department', () => {
+  const workbook = profileWorkbook(workbookFromRows({
+    '3 Oct': [
+      ['3 Oct', 'INSPECTION', ''],
+      ['DEPARTMENT', 'TOTAL', 'COMPLETED'],
+      ['SIZING', 45, 28],
+      ['WEAVING', 169, 169],
+      ['', '', ''],
+      ['3 Oct', 'REPAIR LOG', ''],
+      ['DEPARTMENT', 'TOTAL', ''],
+      ['SIZING', 4, ''],
+      ['WEAVING', 19, '']
+    ]
+  }))
+  const plan = planLocalAnalysis('lấy dữ liệu repair log ngày 3/10 của sizing', workbook)
+  assert.equal(plan.sheets[0], '3 Oct')
+  assert.ok(plan.tableSections.some((section) => section.title.includes('REPAIR LOG')))
+  const result = executePlan(plan, workbook)
+  assert.equal(result.records.length, 1)
+  assert.equal(result.records[0].DEPARTMENT, 'SIZING')
+  assert.equal(result.records[0].TOTAL, 4)
+})

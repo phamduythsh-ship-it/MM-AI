@@ -80,17 +80,29 @@ function parseDateMention(question) {
   const monthWords = [
     ['january', 'jan', 'thang mot'], ['february', 'feb', 'thang hai'], ['march', 'mar', 'thang ba'],
     ['april', 'apr', 'thang tu'], ['may', 'thang nam'], ['june', 'jun', 'thang sau'],
-    ['july', 'jul', 'thang bay'], ['august', 'aug', 'thang tam'], ['september', 'sep', 'thang chin'],
+    ['july', 'jul', 'thang bay'], ['august', 'aug', 'thang tam'], ['september', 'sept', 'sep', 'thang chin'],
     ['october', 'oct', 'thang muoi'], ['november', 'nov', 'thang muoi mot'], ['december', 'dec', 'thang muoi hai']
   ]
   for (let index = 0; index < monthWords.length; index++) {
-    if (monthWords[index].some((word) => normalized.includes(word))) {
+    const alias = monthWords[index].find((word) => normalized.includes(word))
+    if (alias) {
       const monthMatch = normalized.match(/(?:thang|month)\s*(\d{1,2})/)
-      if (monthMatch) return { month: Number(monthMatch[1]), year: null }
-      return { month: index + 1, year: null }
+      const dayBeforeMonth = normalized.match(new RegExp(`(\\d{1,2})\\s*${alias}`))
+      const year = normalized.match(/\b(20\d{2})\b/)
+      return {
+        day: dayBeforeMonth ? Number(dayBeforeMonth[1]) : null,
+        month: monthMatch ? Number(monthMatch[1]) : index + 1,
+        year: year ? Number(year[1]) : null
+      }
     }
   }
   return null
+}
+
+function dateMatches(left, right) {
+  return Boolean(left && right && left.month === right.month &&
+    (!left.day || !right.day || left.day === right.day) &&
+    (!left.year || !right.year || left.year === right.year))
 }
 
 function findBestColumn(question, sheets, requiredType) {
@@ -113,10 +125,17 @@ function findSheetMentions(question, sheets) {
   return mentioned.map((sheet) => sheet.name)
 }
 
-function findValueFilters(question, sheets, dateMention) {
+function findValueFilters(question, sheets, dateMention, tableSections = []) {
   const conditions = []
   for (const sheet of sheets) {
-    for (const column of sheet.columns) {
+    const selectedTables = tableSections
+      .filter((table) => normalizeText(table.sheet) === normalizeText(sheet.name))
+      .map((requested) => (sheet.tables || []).find((table) => table.headerRow === requested.headerRow))
+      .filter(Boolean)
+    const sources = selectedTables.length
+      ? selectedTables
+      : [{ columns: sheet.columns, rows: sheet.rows }]
+    for (const source of sources) for (const column of source.columns) {
       if (column.type === 'date' && dateMention) {
         conditions.push({
           column: column.name,
@@ -128,7 +147,7 @@ function findValueFilters(question, sheets, dateMention) {
 
       if (column.type !== 'text') continue
       const values = new Map()
-      for (const row of sheet.rows.slice(0, 12000)) {
+      for (const row of source.rows.slice(0, 12000)) {
         const value = String(row.values[column.name] ?? '').trim()
         const normalized = normalizeText(value)
         if (value.length >= 2 && normalized.length >= 2) values.set(normalized, value)
@@ -184,25 +203,38 @@ function findSearchTerms(question, workbook, conditions) {
     'lay', 'tim', 'cho', 'toi', 'giup', 'hay', 'du', 'lieu', 'cua', 'trong', 'voi', 'tu',
     'ngay', 'thang', 'nam', 'theo', 'tung', 'cac', 'mot', 'so', 'data', 'find', 'show',
     'get', 'from', 'for', 'the', 'and', 'with', 'all', 'sheet', 'sheets', 'compare',
-    'monthly', 'daily', 'yearly', 'between', 'during', 'last', 'this'
+    'monthly', 'month', 'daily', 'yearly', 'between', 'during', 'last', 'this', 'tinh'
   ])
   return tokens(remainder).filter((token) => token.length > 2 && !stopWords.has(token)).slice(0, 8)
 }
 
 export function planLocalAnalysis(question, workbook) {
   const operation = detectOperation(question)
-  const sheets = findSheetMentions(question, workbook)
+  const dateMention = parseDateMention(question)
+  const explicitlyMentionedSheets = findSheetMentions(question, workbook)
+  const dateSheets = dateMention
+    ? workbook.filter((sheet) => dateMatches(parseDateMention(sheet.name), dateMention)).map((sheet) => sheet.name)
+    : []
+  const sheets = explicitlyMentionedSheets.length
+    ? explicitlyMentionedSheets
+    : dateSheets.length
+      ? dateSheets
+      : []
   const relevantSheets = sheets.length
     ? workbook.filter((sheet) => sheets.includes(sheet.name))
     : workbook
-  const dateMention = parseDateMention(question)
+  const tableSections = relevantSheets.flatMap((sheet) =>
+    (sheet.tables || [])
+      .filter((table) => semanticMatchScore(question, table.title) >= 0.55)
+      .map((table) => ({ sheet: sheet.name, headerRow: table.headerRow, title: table.title }))
+  )
   const numericTarget = operation === 'sum' || operation === 'avg' || operation === 'min' || operation === 'max'
     ? findBestColumn(question, relevantSheets, 'number')
     : null
   const dateTarget = (operation === 'compare' || operation === 'trend' || dateMention)
     ? findBestColumn(question, relevantSheets, 'date')
     : null
-  const filters = findValueFilters(question, relevantSheets, dateMention)
+  const filters = findValueFilters(question, relevantSheets, dateMention, tableSections)
   const groupTarget = operation === 'compare' || operation === 'trend'
     ? (dateTarget || findBestColumn(question, relevantSheets, 'text'))
     : null
@@ -241,6 +273,7 @@ export function planLocalAnalysis(question, workbook) {
     operation: engineOperation,
     intent: operation,
     sheets,
+    tableSections,
     columns: [],
     conditions,
     searchTerms,

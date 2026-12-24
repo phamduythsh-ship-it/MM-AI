@@ -44,6 +44,64 @@ export function inferColumnType(values) {
   return 'text'
 }
 
+function extractTableRegions(grid) {
+  const regions = []
+  for (let headerIndex = 0; headerIndex < grid.length - 1; headerIndex++) {
+    const header = grid[headerIndex] || []
+    const nonEmptyHeader = header
+      .map((value, index) => ({ value: String(value ?? '').trim(), index }))
+      .filter((item) => item.value)
+    if (nonEmptyHeader.length < 2) continue
+    if (nonEmptyHeader.some((item) => !Number.isNaN(Number(item.value)))) continue
+
+    const dataRows = []
+    let blankRun = 0
+    let numericEvidence = 0
+    for (let rowIndex = headerIndex + 1; rowIndex < Math.min(grid.length, headerIndex + 100); rowIndex++) {
+      const row = grid[rowIndex] || []
+      const values = nonEmptyHeader.map(({ index }) => row[index] ?? '')
+      if (values.every((value) => String(value ?? '').trim() === '')) {
+        blankRun++
+        if (blankRun >= 2) break
+        continue
+      }
+      blankRun = 0
+      const populated = values.filter((value) => String(value ?? '').trim() !== '')
+      if (populated.length < 2) break
+
+      const rowIsAllText = populated.every((value) => typeof value === 'string' && !Number.isFinite(Number(value)))
+      if (rowIsAllText && dataRows.length > 0) break
+
+      if (populated.some((value) => typeof value === 'number' || value instanceof Date)) numericEvidence++
+      const record = {}
+      nonEmptyHeader.forEach(({ value, index }) => {
+        record[value] = row[index] ?? ''
+      })
+      dataRows.push({ rowNumber: rowIndex + 1, values: record })
+    }
+
+    if (dataRows.length < 1 || (numericEvidence === 0 && dataRows.length < 3)) continue
+    const contextRows = grid.slice(Math.max(0, headerIndex - 2), headerIndex)
+    const title = contextRows
+      .map((row) => row.map((value) => String(value ?? '').trim()).filter(Boolean).join(' '))
+      .filter(Boolean)
+      .join(' ')
+    const region = {
+      headerRow: headerIndex + 1,
+      title,
+      columns: nonEmptyHeader.map(({ value, index }) => ({
+        name: value,
+        index,
+        type: inferColumnType(dataRows.map((row) => row.values[value]))
+      })),
+      rowCount: dataRows.length,
+      rows: dataRows
+    }
+    if (!regions.some((item) => item.headerRow === region.headerRow)) regions.push(region)
+  }
+  return regions
+}
+
 export function profileWorkbook(workbook) {
   return workbook.SheetNames.map((name) => {
     const grid = XLSX.utils.sheet_to_json(workbook.Sheets[name], {
@@ -64,6 +122,14 @@ export function profileWorkbook(workbook) {
         headerIndex = index
       }
     })
+
+    const tables = extractTableRegions(grid)
+    if (tables.length) {
+      const primary = tables.reduce((best, table) =>
+        table.rowCount * table.columns.length > best.rowCount * best.columns.length ? table : best
+      )
+      headerIndex = primary.headerRow - 1
+    }
 
     const headerRow = grid[headerIndex] || []
     const columns = headerRow.map((value, index) => ({
@@ -98,7 +164,8 @@ export function profileWorkbook(workbook) {
       headerRow: headerIndex + 1,
       rowCount: rows.length,
       columns: enrichedColumns,
-      rows
+      rows,
+      tables
     }
   })
 }
@@ -118,6 +185,13 @@ export function workbookMetadata(workbook) {
       type,
       nonEmpty,
       sample: sample.slice(0, 3)
+    })),
+    tables: (sheet.tables || []).map((table) => ({
+      headerRow: table.headerRow,
+      title: table.title,
+      rowCount: table.rowCount,
+      columns: table.columns,
+      sample: table.rows.slice(0, 3).map((row) => row.values)
     }))
   }))
 }
@@ -228,13 +302,23 @@ export function executePlan(plan, workbook) {
   const allRecords = []
 
   for (const sheet of selectedSheets) {
-    const selectedRows = selectRows(sheet, plan.conditions || plan.filters || [])
-    for (const row of selectedRows) {
-      allRecords.push({
-        sheet: sheet.name,
-        row: row.rowNumber,
-        values: row.values
-      })
+    const requestedTables = (plan.tableSections || []).filter((table) =>
+      normalizeText(table.sheet) === normalizeText(sheet.name)
+    )
+    const sources = requestedTables.length
+      ? requestedTables.flatMap((requested) => (sheet.tables || [])
+          .filter((table) => table.headerRow === requested.headerRow))
+      : [{ columns: sheet.columns, rows: sheet.rows }]
+    for (const source of sources) {
+      const selectedRows = selectRows({ ...sheet, columns: source.columns, rows: source.rows }, plan.conditions || plan.filters || [])
+      for (const row of selectedRows) {
+        allRecords.push({
+          sheet: sheet.name,
+          row: row.rowNumber,
+          values: row.values,
+          columns: source.columns
+        })
+      }
     }
   }
 
@@ -264,9 +348,12 @@ export function executePlan(plan, workbook) {
   if (operation === 'aggregate' || operation === 'statistics' || operation === 'compare' || operation === 'trend') {
     const output = []
     for (const sheet of selectedSheets) {
-      const rows = selectRows(sheet, plan.conditions || plan.filters || [])
+      const recordsForSheet = matchedRecords.filter((record) => normalizeText(record.sheet) === normalizeText(sheet.name))
+      const rows = recordsForSheet.map((record) => ({ rowNumber: record.row, values: record.values }))
+      const analysisColumns = recordsForSheet[0]?.columns || sheet.columns
       if (plan.groupBy) {
-        const groupColumn = resolveColumnNames([plan.groupBy], sheet)[0]
+        const analysisSheet = { ...sheet, columns: analysisColumns }
+        const groupColumn = resolveColumnNames([plan.groupBy], analysisSheet)[0]
         if (!groupColumn) continue
         const groups = new Map()
         for (const row of rows) {
@@ -286,7 +373,7 @@ export function executePlan(plan, workbook) {
         for (const [key, groupRows] of groups) {
           const metrics = {}
           for (const metric of plan.metrics || []) {
-            const column = resolveColumnNames([metric.column], sheet)[0]
+            const column = resolveColumnNames([metric.column], analysisSheet)[0]
             if (!column) continue
             const values = groupRows.map((row) => row.values[column.name])
             const calculated = aggregateValues(values, metric.operation)
@@ -297,7 +384,7 @@ export function executePlan(plan, workbook) {
       } else {
         const metrics = {}
         for (const metric of plan.metrics || []) {
-          const column = resolveColumnNames([metric.column], sheet)[0]
+          const column = resolveColumnNames([metric.column], { ...sheet, columns: analysisColumns })[0]
           if (!column) continue
           const values = rows.map((row) => row.values[column.name])
           metrics[`${metric.operation}_${column.name}`] = aggregateValues(values, metric.operation)

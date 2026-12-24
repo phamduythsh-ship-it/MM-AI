@@ -70,7 +70,7 @@ export default function App() {
       setFileName(file.name)
       setMessages([{
         role: 'assistant',
-        text: `Đã đọc ${response.workbook.length} sheet hoàn toàn trong trình duyệt: ${response.workbook.map((sheet) => `${sheet.name} (${sheet.rowCount} dòng)`).join(', ')}.`
+        text: `Đã đọc ${response.workbook.length} sheet hoàn toàn trong trình duyệt. Ví dụ: ${response.workbook.slice(0, 8).map((sheet) => `${sheet.name} (${sheet.rowCount} dòng)`).join(', ')}${response.workbook.length > 8 ? ', ...' : ''}.`
       }])
     } catch (error) {
       setMessages((current) => [...current, { role: 'assistant', text: `Không đọc được file: ${error.message}` }])
