@@ -1,0 +1,313 @@
+import * as XLSX from 'xlsx'
+
+export function normalizeText(value) {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export function toExcelDate(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value
+  if (typeof value === 'number' && value > 0 && value < 100000) {
+    const parsed = XLSX.SSF?.parse_date_code?.(value)
+    if (parsed) return new Date(parsed.y, parsed.m - 1, parsed.d)
+  }
+  const text = String(value ?? '').trim()
+  if (!text) return null
+  let match = text.match(/^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?/)
+  if (match) {
+    const day = Number(match[1])
+    const month = Number(match[2])
+    const year = match[3] ? Number(match[3].length === 2 ? `20${match[3]}` : match[3]) : new Date().getFullYear()
+    const date = new Date(year, month - 1, day)
+    if (!Number.isNaN(date.getTime())) return date
+  }
+  const parsed = new Date(text)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+export function inferColumnType(values) {
+  const nonEmpty = values.filter((value) => String(value ?? '').trim() !== '')
+  if (!nonEmpty.length) return 'empty'
+  let numbers = 0
+  let dates = 0
+  for (const value of nonEmpty) {
+    if (typeof value === 'number' || (typeof value === 'string' && /^[-+]?(?:\d+|\d*\.\d+)(?:e[-+]?\d+)?$/i.test(value.trim()))) numbers++
+    if (toExcelDate(value)) dates++
+  }
+  if (numbers / nonEmpty.length >= 0.8) return 'number'
+  if (dates / nonEmpty.length >= 0.8) return 'date'
+  return 'text'
+}
+
+export function profileWorkbook(workbook) {
+  return workbook.SheetNames.map((name) => {
+    const grid = XLSX.utils.sheet_to_json(workbook.Sheets[name], {
+      header: 1,
+      defval: '',
+      raw: true,
+      blankrows: false
+    })
+    let headerIndex = 0
+    let headerScore = -1
+    const candidates = grid.slice(0, Math.min(30, grid.length))
+    candidates.forEach((row, index) => {
+      const nonEmpty = row.filter((value) => String(value ?? '').trim() !== '')
+      const unique = new Set(nonEmpty.map(normalizeText)).size
+      const score = nonEmpty.length >= 2 ? unique * 10 + nonEmpty.length : 0
+      if (score > headerScore) {
+        headerScore = score
+        headerIndex = index
+      }
+    })
+
+    const headerRow = grid[headerIndex] || []
+    const columns = headerRow.map((value, index) => ({
+      name: String(value ?? '').trim() || `Column ${index + 1}`,
+      index,
+      originalName: String(value ?? '').trim()
+    }))
+
+    const rows = []
+    for (let rowIndex = headerIndex + 1; rowIndex < grid.length; rowIndex++) {
+      const values = grid[rowIndex] || []
+      if (values.every((value) => String(value ?? '').trim() === '')) continue
+      const record = {}
+      columns.forEach((column) => {
+        record[column.name] = values[column.index] ?? ''
+      })
+      rows.push({ rowNumber: rowIndex + 1, values: record })
+    }
+
+    const enrichedColumns = columns.map((column) => {
+      const values = rows.map((row) => row.values[column.name])
+      return {
+        ...column,
+        type: inferColumnType(values),
+        nonEmpty: values.filter((value) => String(value ?? '').trim() !== '').length,
+        sample: values.slice(0, 5)
+      }
+    })
+
+    return {
+      name,
+      headerRow: headerIndex + 1,
+      rowCount: rows.length,
+      columns: enrichedColumns,
+      rows
+    }
+  })
+}
+
+export function readWorkbookFromBuffer(buffer) {
+  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true })
+  return profileWorkbook(workbook)
+}
+
+export function workbookMetadata(workbook) {
+  return workbook.map((sheet) => ({
+    name: sheet.name,
+    headerRow: sheet.headerRow,
+    rowCount: sheet.rowCount,
+    columns: sheet.columns.map(({ name, type, nonEmpty, sample }) => ({
+      name,
+      type,
+      nonEmpty,
+      sample: sample.slice(0, 3)
+    }))
+  }))
+}
+
+export function resolveSheetNames(requestedNames, workbook) {
+  if (!Array.isArray(requestedNames) || requestedNames.length === 0) return workbook
+  const exact = requestedNames.map((name) => normalizeText(name))
+  return workbook.filter((sheet) => {
+    const name = normalizeText(sheet.name)
+    return exact.includes(name) || exact.some((requested) =>
+      name.includes(requested) || requested.includes(name)
+    )
+  })
+}
+
+export function resolveColumnNames(requestedNames, sheet) {
+  if (!Array.isArray(requestedNames) || requestedNames.length === 0) return sheet.columns
+  const requested = requestedNames.map(normalizeText)
+  return sheet.columns.filter((column) => {
+    const name = normalizeText(column.name)
+    return requested.includes(name) || requested.some((value) =>
+      name.includes(value) || value.includes(name)
+    )
+  })
+}
+
+function numericValue(value) {
+  if (typeof value === 'number') return value
+  if (typeof value !== 'string') return null
+  const cleaned = value.replace(/,/g, '').replace(/[^0-9.+-]/g, '')
+  if (!cleaned || cleaned === '.' || cleaned === '+' || cleaned === '-') return null
+  const number = Number(cleaned)
+  return Number.isFinite(number) ? number : null
+}
+
+function matchesCondition(value, condition) {
+  const operator = String(condition.operator || 'contains').toLowerCase()
+  const target = condition.value
+  if (operator === 'is_empty') return String(value ?? '').trim() === ''
+  if (operator === 'is_not_empty') return String(value ?? '').trim() !== ''
+  if (operator === 'contains') return normalizeText(value).includes(normalizeText(target))
+  if (operator === 'starts_with') return normalizeText(value).startsWith(normalizeText(target))
+  if (operator === 'equals') return normalizeText(value) === normalizeText(target)
+  if (operator === 'not_equals') return normalizeText(value) !== normalizeText(target)
+
+  const number = numericValue(value)
+  const targetNumber = numericValue(target)
+  if (number !== null && targetNumber !== null) {
+    if (operator === 'gt') return number > targetNumber
+    if (operator === 'gte') return number >= targetNumber
+    if (operator === 'lt') return number < targetNumber
+    if (operator === 'lte') return number <= targetNumber
+  }
+
+  const date = toExcelDate(value)
+  const targetDate = toExcelDate(target)
+  if (date && targetDate) {
+    if (operator === 'before') return date < targetDate
+    if (operator === 'after') return date > targetDate
+    if (operator === 'date_equals') return date.toDateString() === targetDate.toDateString()
+  }
+  if (operator === 'between' && Array.isArray(target) && target.length === 2) {
+    const first = toExcelDate(value)
+    const start = toExcelDate(target[0])
+    const end = toExcelDate(target[1])
+    if (first && start && end) return first >= start && first <= end
+  }
+  return false
+}
+
+function selectRows(sheet, conditions = []) {
+  return sheet.rows.filter((row) => conditions.every((condition) => {
+    const column = sheet.columns.find((item) =>
+      normalizeText(item.name) === normalizeText(condition.column) ||
+      normalizeText(item.name).includes(normalizeText(condition.column)) ||
+      normalizeText(condition.column).includes(normalizeText(item.name))
+    )
+    if (!column) return false
+    return matchesCondition(row.values[column.name], condition)
+  }))
+}
+
+function aggregateValues(values, operation) {
+  const numeric = values.map(numericValue).filter((value) => value !== null)
+  switch (operation) {
+    case 'sum': return numeric.reduce((sum, value) => sum + value, 0)
+    case 'avg':
+    case 'average': return numeric.length ? numeric.reduce((sum, value) => sum + value, 0) / numeric.length : null
+    case 'min': return numeric.length ? Math.min(...numeric) : null
+    case 'max': return numeric.length ? Math.max(...numeric) : null
+    case 'count': return values.filter((value) => String(value ?? '').trim() !== '').length
+    case 'count_distinct': return new Set(values.map((value) => normalizeText(value)).filter(Boolean)).size
+    default: return numeric.length ? numeric.reduce((sum, value) => sum + value, 0) : null
+  }
+}
+
+export function executePlan(plan, workbook) {
+  const operation = String(plan.operation || plan.type || 'search').toLowerCase()
+  const selectedSheets = resolveSheetNames(plan.sheets, workbook)
+  const allRecords = []
+
+  for (const sheet of selectedSheets) {
+    const selectedRows = selectRows(sheet, plan.conditions || plan.filters || [])
+    for (const row of selectedRows) {
+      allRecords.push({
+        sheet: sheet.name,
+        row: row.rowNumber,
+        values: row.values
+      })
+    }
+  }
+
+  if (operation === 'search' || operation === 'rows' || operation === 'find') {
+    const columns = plan.columns?.length ? plan.columns : null
+    const records = allRecords.slice(0, Math.min(plan.limit || 100, 500)).map((record) => {
+      if (!columns) return { sheet: record.sheet, row: record.row, ...record.values }
+      const selected = { sheet: record.sheet, row: record.row }
+      for (const requested of columns) {
+        const sheet = selectedSheets.find((item) => item.name === record.sheet)
+        const column = resolveColumnNames([requested], sheet)[0]
+        if (column) selected[column.name] = record.values[column.name]
+      }
+      return selected
+    })
+    return { operation, records, rowCount: allRecords.length, sources: sourceSummary(allRecords) }
+  }
+
+  if (operation === 'aggregate' || operation === 'statistics' || operation === 'compare' || operation === 'trend') {
+    const output = []
+    for (const sheet of selectedSheets) {
+      const rows = selectRows(sheet, plan.conditions || plan.filters || [])
+      if (plan.groupBy) {
+        const groupColumn = resolveColumnNames([plan.groupBy], sheet)[0]
+        if (!groupColumn) continue
+        const groups = new Map()
+        for (const row of rows) {
+          const key = String(row.values[groupColumn.name] ?? '(blank)').trim() || '(blank)'
+          if (!groups.has(key)) groups.set(key, [])
+          groups.get(key).push(row)
+        }
+        for (const [key, groupRows] of groups) {
+          const metrics = {}
+          for (const metric of plan.metrics || []) {
+            const column = resolveColumnNames([metric.column], sheet)[0]
+            if (!column) continue
+            const values = groupRows.map((row) => row.values[column.name])
+            const calculated = aggregateValues(values, metric.operation)
+            metrics[`${metric.operation}_${column.name}`] = calculated
+          }
+          output.push({ sheet: sheet.name, [plan.groupBy]: key, ...metrics })
+        }
+      } else {
+        const metrics = {}
+        for (const metric of plan.metrics || []) {
+          const column = resolveColumnNames([metric.column], sheet)[0]
+          if (!column) continue
+          const values = rows.map((row) => row.values[column.name])
+          metrics[`${metric.operation}_${column.name}`] = aggregateValues(values, metric.operation)
+        }
+        output.push({ sheet: sheet.name, rowCount: rows.length, ...metrics })
+      }
+    }
+    return {
+      operation,
+      records: output,
+      rowCount: allRecords.length,
+      sources: sourceSummary(allRecords),
+      verified: verifyResult(output)
+    }
+  }
+
+  return {
+    operation,
+    records: allRecords.slice(0, 100).map((record) => ({ sheet: record.sheet, row: record.row, ...record.values })),
+    rowCount: allRecords.length,
+    sources: sourceSummary(allRecords)
+  }
+}
+
+function verifyResult(records) {
+  return Array.isArray(records) && records.every((record) => Object.values(record).every((value) =>
+    value === null || value === undefined || typeof value !== 'number' || Number.isFinite(value)
+  ))
+}
+
+function sourceSummary(records) {
+  const map = new Map()
+  for (const record of records) {
+    const key = `${record.sheet}:${record.row}`
+    if (!map.has(key)) map.set(key, { sheet: record.sheet, row: record.row })
+  }
+  return [...map.values()].slice(0, 100)
+}
