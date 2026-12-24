@@ -206,5 +206,8 @@ test('does not silently substitute another October day when requested day is mis
   const question = 'lấy dữ liệu repair log ngày 3/10 của sizing'
   const plan = planLocalAnalysis(question, workbook)
   assert.equal(plan.dateMatched, false)
-  assert.match(explainLocalResult(question, plan, { records: [] }), /không tìm thấy nguồn dữ liệu đúng ngày 3\/10/i)
+  const result = executePlan(plan, workbook)
+  assert.deepEqual(result.records, [])
+  assert.deepEqual(result.sources, [])
+  assert.match(explainLocalResult(question, plan, result), /không tìm thấy nguồn dữ liệu đúng ngày 3\/10/i)
 })

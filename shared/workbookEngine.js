@@ -321,6 +321,15 @@ function aggregateValues(values, operation) {
 
 export function executePlan(plan, workbook) {
   const operation = String(plan.operation || plan.type || 'search').toLowerCase()
+  if (plan.dateMatched === false) {
+    return {
+      operation,
+      records: [],
+      rowCount: 0,
+      sources: [],
+      verified: true
+    }
+  }
   const selectedSheets = resolveSheetNames(plan.sheets, workbook)
   const allRecords = []
 
